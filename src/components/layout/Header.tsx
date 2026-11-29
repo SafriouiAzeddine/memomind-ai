@@ -1,9 +1,48 @@
 import { Menu, Plus, Search, Sparkles, Wifi, WifiOff } from 'lucide-react';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useLocalAIState } from '../../hooks/useLocalAI';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
 import { Button } from '../ui/Button';
+import { SyncBadge } from './SyncBadge';
+import { UserMenu } from './UserMenu';
 
 const LIST_ROUTES = ['/notes', '/favorites', '/categories'];
+
+/**
+ * Shows the route AI requests will take. The source of each completed request
+ * (on device or cloud) is shown next to its result, straight from the SDK.
+ */
+function AIStatusBadge({ online }: { online: boolean }) {
+  const ai = useLocalAIState();
+  let style = 'bg-blue-50 text-blue-700';
+  let label = 'Cloud AI';
+  let title = 'AI requests run in the cloud';
+
+  if (ai.status === 'unknown') {
+    style = 'bg-slate-100 text-slate-600';
+    label = 'Checking AI…';
+    title = 'Checking whether this device can run AI locally';
+  } else if (ai.status === 'downloading') {
+    style = 'bg-amber-50 text-amber-700';
+    label = `Local AI ${Math.round((ai.downloadProgress ?? 0) * 100)}%`;
+    title = 'Local model is downloading';
+  } else if (ai.status === 'available') {
+    style = 'bg-emerald-50 text-emerald-700';
+    label = 'Local AI ready';
+    title = 'Requests try your device first';
+  } else if (!online) {
+    style = 'bg-slate-100 text-slate-600';
+    label = 'AI unavailable offline';
+    title = 'Local AI is not ready and you are offline. Notes still work.';
+  }
+
+  return (
+    <span title={title} className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium md:inline-flex ${style}`}>
+      <Sparkles size={13} aria-hidden="true" />
+      {label}
+    </span>
+  );
+}
 
 interface HeaderProps {
   onMenuClick: () => void;
@@ -59,28 +98,16 @@ export function Header({ onMenuClick }: HeaderProps) {
           {online ? 'Online' : 'Offline'}
         </span>
 
-        {/* Placeholder until Firebase AI Logic is connected: never claims a source it has not verified. */}
-        <span
-          title="AI is not connected yet"
-          className="hidden items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 md:inline-flex"
-        >
-          <Sparkles size={13} aria-hidden="true" />
-          AI not connected
-        </span>
+        <SyncBadge online={online} />
+
+        <AIStatusBadge online={online} />
 
         <Button variant="primary" icon={<Plus size={16} aria-hidden="true" />} onClick={() => navigate('/notes/new')}>
           <span className="hidden sm:inline">New Note</span>
           <span className="sm:hidden">New</span>
         </Button>
 
-        <button
-          type="button"
-          title="Sign-in arrives with Firebase Auth"
-          aria-label="User profile"
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-200 text-sm font-semibold text-slate-600 hover:bg-slate-300"
-        >
-          G
-        </button>
+        <UserMenu />
       </div>
     </header>
   );

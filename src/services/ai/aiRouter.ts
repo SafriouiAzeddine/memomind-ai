@@ -5,7 +5,8 @@
  *   modelAvailability           -> status + enable() for the "Enable AI" button
  * Components must not import firebase/ai.
  */
-import { getAISettings, getDb } from '../database/db';
+import { db, getAISettings } from '../database/db';
+import { getCurrentUserId } from '../firebase/auth';
 import { generate } from './hybridAI';
 import { modelAvailability } from './modelAvailability';
 import { createAIRouter } from './routerCore';
@@ -14,9 +15,9 @@ export const aiRouter = createAIRouter({
   generate,
   availability: modelAvailability,
   isOnline: () => (typeof navigator === 'undefined' ? true : navigator.onLine),
-  getSettings: () => getAISettings(),
+  getSettings: () => getAISettings(getCurrentUserId() ?? 'anonymous'),
   recordHistory: async (r) => {
-    await getDb().aiHistory.add(r);
+    await db.aiHistory.add({ ...r, userId: getCurrentUserId() ?? 'anonymous', syncStatus: 'pending' });
   },
   now: () => Date.now(),
   newId: () => crypto.randomUUID(),

@@ -1,52 +1,65 @@
-import { getFirestore, collection, doc, getDocs, orderBy, query, runTransaction, serverTimestamp, Timestamp, where } from 'firebase/firestore';
+import { collection, doc, getDocs, getFirestore, limit, orderBy, query, runTransaction, serverTimestamp, Timestamp, where, writeBatch } from 'firebase/firestore';
 import { firebaseApp } from '../firebase/app';
-import type { NoteData, SyncEntity, TaskData } from '../../types/models';
-import type { CommitResult, RemoteDoc, RemoteStore } from './syncService';
+import type { SyncEntity } from '../database/db';
+import { PULL_PAGE_SIZE, type CommitResult, type HistoryPayload, type RemoteDoc, type RemoteFields, type RemoteStore } from './syncService';
 
 const COLLECTION: Record<SyncEntity, string> = { note: 'notes', task: 'tasks' };
 
 /**
- * Firestore layout: users/{uid}/notes/{id} and users/{uid}/tasks/{id}.
- * Each doc holds the record fields + `rev` (server revision) + `serverUpdatedAt` (server timestamp).
- * Writes use transactions (compare-and-set on `rev`), which require a connection and fail offline,
- * which is exactly what we want: IndexedDB stays the source of truth until the push succeeds.
+ * Firestore layout: users/{uid}/notes/{id}, users/{uid}/tasks/{id}, users/{uid}/ai_history/{id}.
+ * Each synced doc holds the record fields + `version` + `serverUpdatedAt` (server timestamp).
+ * Writes are transactions (compare-and-set on `version`); they need a connection and fail offline,
+ * which is intended: IndexedDB stays the source of truth until a push succeeds.
  */
 export function createFirestoreRemote(uid: string): RemoteStore {
   const fs = getFirestore(firebaseApp);
-  const col = (e: SyncEntity) => collection(fs, 'users', uid, COLLECTION[e]);
+  const col = (name: string) => collection(fs, 'users', uid, name);
 
-  const toRemote = <T extends NoteData | TaskData>(id: string, raw: Record<string, any>): RemoteDoc<T> => {
-    const { rev, serverUpdatedAt, ...data } = raw;
+  const toDoc = (id: string, raw: Record<string, unknown>): RemoteDoc => {
+    const { version, serverUpdatedAt, ...rest } = raw;
+    const data: RemoteFields = {
+      ...rest,
+      updatedAt: typeof rest.updatedAt === 'number' ? rest.updatedAt : 0,
+      deletedAt: typeof rest.deletedAt === 'number' ? rest.deletedAt : null,
+    };
     return {
       id,
-      rev: typeof rev === 'number' ? rev : 0,
-      serverUpdatedAtMs: serverUpdatedAt?.toMillis?.() ?? 0,
-      data: { ...data, id } as T,
+      version: typeof version === 'number' ? version : 0,
+      serverUpdatedAtMs: serverUpdatedAt instanceof Timestamp ? serverUpdatedAt.toMillis() : 0,
+      data,
     };
   };
 
   return {
-    async commit<T extends NoteData | TaskData>(entity: SyncEntity, id: string, data: T, expectedRev: number): Promise<CommitResult<T>> {
-      const ref = doc(col(entity), id);
+    async commit(entity, id, data, expectedVersion, newVersion): Promise<CommitResult> {
+      const ref = doc(col(COLLECTION[entity]), id);
       return runTransaction(fs, async (tx) => {
         const snap = await tx.get(ref);
-        const currentRev = snap.exists() ? ((snap.data().rev as number | undefined) ?? 0) : 0;
-        if (currentRev !== expectedRev) return { ok: false as const, remote: toRemote<T>(id, snap.data() ?? {}) };
-        const rev = currentRev + 1;
-        tx.set(ref, { ...data, rev, serverUpdatedAt: serverTimestamp() });
-        return { ok: true as const, rev };
+        const current = snap.exists() ? ((snap.data().version as number | undefined) ?? 0) : 0;
+        if (current !== expectedVersion) return { ok: false as const, remote: toDoc(id, snap.data() ?? {}) };
+        tx.set(ref, { ...data, version: newVersion, serverUpdatedAt: serverTimestamp() });
+        return { ok: true as const };
       });
     },
 
-    async pullSince<T extends NoteData | TaskData>(entity: SyncEntity, cursorMs: number | null) {
+    async pullSince(entity, cursorMs) {
+      const base = col(COLLECTION[entity]);
       const q =
         cursorMs === null
-          ? query(col(entity), orderBy('serverUpdatedAt'))
-          : query(col(entity), where('serverUpdatedAt', '>=', Timestamp.fromMillis(cursorMs)), orderBy('serverUpdatedAt'));
+          ? query(base, orderBy('serverUpdatedAt'), limit(PULL_PAGE_SIZE))
+          : query(base, where('serverUpdatedAt', '>=', Timestamp.fromMillis(cursorMs)), orderBy('serverUpdatedAt'), limit(PULL_PAGE_SIZE));
       const snap = await getDocs(q);
-      const docs = snap.docs.map((d) => toRemote<T>(d.id, d.data()));
+      const docs = snap.docs.map((d) => toDoc(d.id, d.data()));
       const last = docs.length ? Math.max(...docs.map((d) => d.serverUpdatedAtMs)) : cursorMs;
       return { docs, cursorMs: last };
+    },
+
+    async pushHistory(records: HistoryPayload[]) {
+      for (let i = 0; i < records.length; i += 400) {
+        const batch = writeBatch(fs);
+        for (const r of records.slice(i, i + 400)) batch.set(doc(col('ai_history'), r.id), r);
+        await batch.commit();
+      }
     },
   };
 }

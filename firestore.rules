@@ -1,7 +1,32 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
+
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    match /users/{userId}/notes/{noteId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && request.resource.data.title is string && request.resource.data.title.size() <= 200
+        && request.resource.data.content is string && request.resource.data.content.size() <= 100000
+        && request.resource.data.version is int;
+    }
+
+    match /users/{userId}/tasks/{taskId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && request.resource.data.title is string && request.resource.data.title.size() <= 200
+        && request.resource.data.version is int;
+    }
+
+    // AI history holds metadata only (source, duration, length), never note content.
+    match /users/{userId}/ai_history/{historyId} {
+      allow read, create: if isOwner(userId);
+      allow update, delete: if false;
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

@@ -5,7 +5,9 @@ import { Button } from '../../components/ui/Button';
 import { Modal } from '../../components/ui/Modal';
 import type { Note } from '../../types/Note';
 import { NoteCard } from './NoteCard';
-import { getCategories, UNCATEGORIZED, useNoteStore } from './noteStore';
+import { removeNote, setFavorite } from './noteService';
+import { getCategories, UNCATEGORIZED } from './noteStore';
+import { useNotes } from './useNotes';
 
 type Variant = 'all' | 'favorites' | 'categories';
 
@@ -16,9 +18,7 @@ export default function NotesPage({ variant = 'all' }: { variant?: Variant }) {
   const [params, setParams] = useSearchParams();
   const query = (params.get('q') ?? '').trim().toLowerCase();
 
-  const notes = useNoteStore((s) => s.notes);
-  const updateNote = useNoteStore((s) => s.updateNote);
-  const deleteNote = useNoteStore((s) => s.deleteNote);
+  const { notes, loading } = useNotes();
 
   const [category, setCategory] = useState('all');
   const [favoritesOnly, setFavoritesOnly] = useState(false);
@@ -66,10 +66,12 @@ export default function NotesPage({ variant = 'all' }: { variant?: Variant }) {
       note={n}
       onEdit={(id) => navigate(`/notes/${id}`)}
       onDelete={() => setToDelete(n)}
-      onToggleFavorite={(id) => updateNote(id, { isFavorite: !n.isFavorite })}
+      onToggleFavorite={(id) => void setFavorite(id, !n.isFavorite)}
     />
   );
   const grid = 'grid gap-4 sm:grid-cols-2 xl:grid-cols-3';
+
+  if (loading) return <p className="text-sm text-slate-500">Loading notes…</p>;
 
   return (
     <div>
@@ -180,7 +182,7 @@ export default function NotesPage({ variant = 'all' }: { variant?: Variant }) {
             <Button
               variant="destructive"
               onClick={() => {
-                if (toDelete) deleteNote(toDelete.id);
+                if (toDelete) void removeNote(toDelete.id);
                 setToDelete(null);
               }}
             >

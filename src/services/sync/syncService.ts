@@ -1,28 +1,118 @@
-import type { Table } from 'dexie';
-import type { MemoMindDB } from '../database/db';
-import type { LocalSyncFields, Note, NoteData, QueueEntry, SyncEntity, Task, TaskData } from '../../types/models';
-import { resolveNoteConflict, resolveTaskConflict } from './conflictResolver';
-import { enqueue, listPending, markFailed, removeEntry } from './syncQueue';
+import type { EntityTable } from 'dexie';
+import { z } from 'zod';
+import type { LocalNote, LocalTask, MemoMindDatabase, NoteVersion, SyncEntity, SyncQueueEntry, SyncStatus } from '../database/db';
+import { MAX_VERSIONS_PER_NOTE, resolveConflict } from './conflictResolver';
+import { listPending, markFailed, removeEntry } from './syncQueue';
 
-export interface RemoteDoc<T> {
+/* ------------------------------------------------------------------ remote contract */
+
+export type RemoteFields = { updatedAt: number; deletedAt: number | null; [key: string]: unknown };
+
+export interface RemoteDoc {
   id: string;
-  /** Server-side revision, incremented on every accepted write. */
-  rev: number;
+  version: number;
   serverUpdatedAtMs: number;
-  data: T;
+  data: RemoteFields;
 }
-export type CommitResult<T> = { ok: true; rev: number } | { ok: false; remote: RemoteDoc<T> };
+export type CommitResult = { ok: true } | { ok: false; remote: RemoteDoc };
 
-/** Abstraction over Firestore so the sync logic is testable without a backend. */
-export interface RemoteStore {
-  /** Compare-and-set: writes only if the server rev equals expectedRev (0 = must not exist). */
-  commit<T extends NoteData | TaskData>(entity: SyncEntity, id: string, data: T, expectedRev: number): Promise<CommitResult<T>>;
-  /** Docs changed at or after cursorMs (inclusive: re-delivery is harmless, apply is idempotent). */
-  pullSince<T extends NoteData | TaskData>(
-    entity: SyncEntity,
-    cursorMs: number | null,
-  ): Promise<{ docs: RemoteDoc<T>[]; cursorMs: number | null }>;
+export interface HistoryPayload {
+  id: string;
+  taskType: string;
+  source: string;
+  createdAt: number;
+  durationMs: number;
+  inputChars: number;
+  noteId: string | null;
 }
+
+export const PULL_PAGE_SIZE = 500;
+
+/** Abstraction over Firestore so the sync logic can be tested without a backend. */
+export interface RemoteStore {
+  /** Compare-and-set: writes only if the server version equals expectedVersion (0 = document absent). */
+  commit(entity: SyncEntity, id: string, data: RemoteFields, expectedVersion: number, newVersion: number): Promise<CommitResult>;
+  /** Documents changed at or after cursorMs. Inclusive on purpose: re-delivery is harmless. */
+  pullSince(entity: SyncEntity, cursorMs: number | null): Promise<{ docs: RemoteDoc[]; cursorMs: number | null }>;
+  pushHistory(records: HistoryPayload[]): Promise<void>;
+}
+
+/* ------------------------------------------------------------------ observable status (for the header badge) */
+
+export interface SyncStatusState {
+  syncing: boolean;
+  lastSyncAt: number | null;
+  lastError: string | null;
+}
+let status: SyncStatusState = { syncing: false, lastSyncAt: null, lastError: null };
+const listeners = new Set<() => void>();
+const setStatus = (patch: Partial<SyncStatusState>) => {
+  status = { ...status, ...patch };
+  listeners.forEach((l) => l());
+};
+export const syncStatusStore = {
+  get: (): SyncStatusState => status,
+  subscribe(listener: () => void): () => void {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  },
+};
+
+/* ------------------------------------------------------------------ remote -> local mapping */
+
+const noteSchema = z.object({
+  title: z.string().default(''),
+  content: z.string().default(''),
+  category: z.string().default(''),
+  tags: z.array(z.string()).default([]),
+  isFavorite: z.boolean().default(false),
+  createdAt: z.number().default(0),
+  updatedAt: z.number().default(0),
+  deletedAt: z.number().nullable().default(null),
+});
+
+const taskSchema = z.object({
+  title: z.string().default(''),
+  noteId: z.string().nullable().default(null),
+  priority: z.enum(['low', 'medium', 'high']).default('medium'),
+  status: z.enum(['todo', 'in_progress', 'done']).default('todo'),
+  dueDate: z.string().nullable().default(null),
+  createdAt: z.number().default(0),
+  updatedAt: z.number().default(0),
+  deletedAt: z.number().nullable().default(null),
+});
+
+interface SyncRow {
+  id: string;
+  userId: string;
+  updatedAt: number;
+  version: number;
+  baseVersion?: number;
+  syncStatus: SyncStatus;
+  deletedAt?: number;
+}
+
+interface VersionSnapshot {
+  id: string;
+  title: string;
+  content: string;
+  category: string;
+  tags: string[];
+  version: number;
+  updatedAt: number;
+}
+
+interface Adapter<T extends SyncRow> {
+  entity: SyncEntity;
+  table: EntityTable<T, 'id'>;
+  toRemote(row: T): RemoteFields;
+  /** null when the remote document is malformed. Never guess: skip it. */
+  fromRemote(userId: string, doc: RemoteDoc): T | null;
+  snapshotLocal?(row: T): VersionSnapshot;
+  snapshotRemote?(doc: RemoteDoc): VersionSnapshot | null;
+}
+
+/* ------------------------------------------------------------------ service */
 
 export interface SyncResult {
   pushed: number;
@@ -31,6 +121,7 @@ export interface SyncResult {
   errors: number;
   /** Not run: offline, or another tab holds the sync lock. */
   skipped: boolean;
+  lastError: string | null;
 }
 
 export interface SyncOptions {
@@ -39,178 +130,277 @@ export interface SyncOptions {
   newId?: () => string;
 }
 
-interface Adapter<T extends NoteData | TaskData, L extends T & LocalSyncFields> {
-  entity: SyncEntity;
-  table: Table<L, string>;
-  strip: (l: L) => T;
-  hydrate: (d: T, s: LocalSyncFields) => L;
-  /** merged = what both sides converge to; extra = an additional record to create (conflict copy). */
-  resolve: (local: T, remote: T) => { merged: T; extra: T | null };
-}
-
 const MAX_CONFLICT_ROUNDS = 3;
 
-export function createSyncService(db: MemoMindDB, remote: RemoteStore, opts: SyncOptions = {}) {
-  const isOnline = opts.isOnline ?? (() => (typeof navigator === 'undefined' ? true : navigator.onLine));
+function isNetworkError(e: unknown): boolean {
+  const code = (e as { code?: string } | null)?.code;
+  const msg = e instanceof Error ? e.message : String(e);
+  return code === 'unavailable' || /offline|network|failed to fetch/i.test(msg);
+}
+
+export function createSyncService(database: MemoMindDatabase, remote: RemoteStore, userId: string, opts: SyncOptions = {}) {
+  const isOnline = opts.isOnline ?? (() => typeof navigator === 'undefined' || navigator.onLine);
   const now = opts.now ?? (() => Date.now());
   const newId = opts.newId ?? (() => crypto.randomUUID());
 
-  const strip = <L extends LocalSyncFields>(l: L): Omit<L, keyof LocalSyncFields> => {
-    const { localVersion: _a, baseRev: _b, syncState: _c, ...rest } = l;
-    return rest;
-  };
-
-  const noteAdapter: Adapter<NoteData, Note> = {
+  const noteAdapter: Adapter<LocalNote> = {
     entity: 'note',
-    table: db.notes,
-    strip: (l) => strip(l) as NoteData,
-    hydrate: (d, s) => ({ ...d, ...s }),
-    resolve: (local, rem) => {
-      const r = resolveNoteConflict(local, rem, newId, now());
-      return { merged: r.merged, extra: r.conflictCopy };
+    table: database.notes,
+    toRemote: (n) => ({
+      title: n.title,
+      content: n.content,
+      category: n.category,
+      tags: n.tags,
+      isFavorite: n.isFavorite,
+      createdAt: n.createdAt,
+      updatedAt: n.updatedAt,
+      deletedAt: n.deletedAt ?? null,
+    }),
+    fromRemote: (uid, doc) => {
+      const p = noteSchema.safeParse(doc.data);
+      if (!p.success) return null;
+      const { deletedAt, ...rest } = p.data;
+      return { id: doc.id, userId: uid, ...rest, version: doc.version, baseVersion: doc.version, syncStatus: 'synced', ...(deletedAt !== null ? { deletedAt } : {}) };
+    },
+    snapshotLocal: (n) => ({ id: n.id, title: n.title, content: n.content, category: n.category, tags: n.tags, version: n.version, updatedAt: n.updatedAt }),
+    snapshotRemote: (doc) => {
+      const p = noteSchema.safeParse(doc.data);
+      return p.success ? { id: doc.id, title: p.data.title, content: p.data.content, category: p.data.category, tags: p.data.tags, version: doc.version, updatedAt: p.data.updatedAt } : null;
     },
   };
-  const taskAdapter: Adapter<TaskData, Task> = {
+
+  const taskAdapter: Adapter<LocalTask> = {
     entity: 'task',
-    table: db.tasks,
-    strip: (l) => strip(l) as TaskData,
-    hydrate: (d, s) => ({ ...d, ...s }),
-    resolve: (local, rem) => ({ merged: resolveTaskConflict(local, rem), extra: null }),
+    table: database.tasks,
+    toRemote: (t) => ({
+      title: t.title,
+      noteId: t.noteId,
+      priority: t.priority,
+      status: t.status,
+      dueDate: t.dueDate,
+      createdAt: t.createdAt,
+      updatedAt: t.updatedAt,
+      deletedAt: t.deletedAt ?? null,
+    }),
+    fromRemote: (uid, doc) => {
+      const p = taskSchema.safeParse(doc.data);
+      if (!p.success) return null;
+      const { deletedAt, ...rest } = p.data;
+      return { id: doc.id, userId: uid, ...rest, version: doc.version, baseVersion: doc.version, syncStatus: 'synced', ...(deletedAt !== null ? { deletedAt } : {}) };
+    },
   };
 
-  async function pushOne<T extends NoteData | TaskData, L extends T & LocalSyncFields>(
-    a: Adapter<T, L>,
-    entry: QueueEntry,
-  ): Promise<{ conflicted: boolean }> {
-    const local = await a.table.get(entry.entityId);
-    if (!local) {
-      await removeEntry(db, entry); // purged already
+  async function archive(snap: VersionSnapshot, reason: NoteVersion['reason']): Promise<void> {
+    await database.noteVersions.add({
+      id: newId(),
+      userId,
+      noteId: snap.id,
+      title: snap.title,
+      content: snap.content,
+      category: snap.category,
+      tags: snap.tags,
+      version: snap.version,
+      updatedAt: snap.updatedAt,
+      savedAt: now(),
+      reason,
+    });
+    const all = await database.noteVersions.where('noteId').equals(snap.id).sortBy('savedAt');
+    const extra = all.length - MAX_VERSIONS_PER_NOTE;
+    if (extra > 0) await database.noteVersions.bulkDelete(all.slice(0, extra).map((v) => v.id));
+  }
+
+  /* ---------------------------------------------------------------- push */
+
+  async function pushOne<T extends SyncRow>(a: Adapter<T>, entry: SyncQueueEntry): Promise<{ conflicted: boolean }> {
+    const row = await a.table.get(entry.entityId);
+    if (!row || row.userId !== userId) {
+      await removeEntry(database, entry); // already purged
       return { conflicted: false };
     }
-    const original = a.strip(local);
-    const pushedVersion = local.localVersion;
-    let data: T = original;
-    let expected = local.baseRev;
-    let extra: T | null = null;
+    const pushedVersion = row.version;
+    const data = a.toRemote(row);
+    let expected = row.baseVersion ?? 0;
+    let newVersion = Math.max(row.version, expected + 1);
     let conflicted = false;
-    let newRev = 0;
+    let adoptDoc: RemoteDoc | null = null;
+    let adoptRow: T | null = null;
 
     for (let round = 0; ; round++) {
-      const res = await remote.commit(a.entity, entry.entityId, data, expected);
-      if (res.ok) {
-        newRev = res.rev;
-        break;
-      }
+      const res = await remote.commit(a.entity, row.id, data, expected, newVersion);
+      if (res.ok) break;
       if (round >= MAX_CONFLICT_ROUNDS) throw new Error('Too many consecutive sync conflicts');
       conflicted = true;
-      const r = a.resolve(original, res.remote.data as T);
-      data = r.merged;
-      extra ??= r.extra;
-      expected = res.remote.rev;
+
+      if (resolveConflict(row.updatedAt, res.remote.data.updatedAt) === 'remote') {
+        // The server copy is newer: adopt it, but keep our version in the history first.
+        if (res.remote.data.deletedAt === null) {
+          adoptRow = a.fromRemote(userId, res.remote);
+          if (!adoptRow) throw new Error('Remote document is malformed; local copy kept.');
+        }
+        if (a.snapshotLocal) await archive(a.snapshotLocal(row), 'conflict-lost-local');
+        adoptDoc = res.remote;
+        break;
+      }
+      // Our copy is newer: keep the server copy in the history, then retry on top of it.
+      const lost = a.snapshotRemote?.(res.remote);
+      if (lost && res.remote.data.deletedAt === null) await archive(lost, 'conflict-lost-remote');
+      expected = res.remote.version;
+      newVersion = Math.max(row.version, expected + 1);
     }
 
-    await db.transaction('rw', db.notes, db.tasks, db.syncQueue, async () => {
-      const cur = await a.table.get(entry.entityId);
-      if (cur && cur.localVersion !== pushedVersion) {
-        // Edited while the push was in flight: keep it pending, rebased on the new server rev.
-        await a.table.put({ ...cur, baseRev: newRev });
+    const newBase = adoptDoc ? adoptDoc.version : newVersion;
+    await database.transaction('rw', database.notes, database.tasks, database.syncQueue, async () => {
+      const cur = await a.table.get(row.id);
+      if (!cur) {
+        await removeEntry(database, entry);
         return;
       }
-      if (data.deletedAt !== null) {
-        await a.table.delete(entry.entityId); // tombstone delivered: purge locally
-      } else {
-        await a.table.put(a.hydrate(data, { localVersion: cur?.localVersion ?? 1, baseRev: newRev, syncState: 'synced' }));
+      if (cur.version !== pushedVersion) {
+        // Edited again while the push was in flight: keep it pending, rebased on the new server version.
+        await a.table.put({ ...cur, baseVersion: newBase } as T);
+        return;
       }
-      await removeEntry(db, entry);
+      if (adoptDoc) {
+        if (adoptRow) await a.table.put(adoptRow);
+        else await a.table.delete(row.id); // the server copy is a tombstone and it won
+      } else if (data.deletedAt !== null) {
+        await a.table.delete(row.id); // tombstone delivered: purge locally
+      } else {
+        await a.table.put({ ...cur, version: newVersion, baseVersion: newVersion, syncStatus: 'synced' } as T);
+      }
+      await removeEntry(database, entry);
     });
-
-    if (extra) {
-      const copy = a.hydrate(extra, { localVersion: 1, baseRev: 0, syncState: 'pending' });
-      await db.transaction('rw', db.notes, db.tasks, db.syncQueue, async () => {
-        await a.table.put(copy);
-        await enqueue(db, a.entity, copy.id, now());
-      });
-    }
     return { conflicted };
   }
 
-  async function pullEntity<T extends NoteData | TaskData, L extends T & LocalSyncFields>(a: Adapter<T, L>): Promise<number> {
-    const cursorKey = `cursor:${a.entity}`;
-    const cursor = (await db.syncMeta.get(cursorKey))?.value ?? null;
-    const { docs, cursorMs } = await remote.pullSince<T>(a.entity, cursor);
+  /* ---------------------------------------------------------------- pull */
+
+  async function applyRemote<T extends SyncRow>(a: Adapter<T>, doc: RemoteDoc): Promise<number> {
+    return database.transaction('rw', database.notes, database.tasks, async () => {
+      const local = await a.table.get(doc.id);
+      if (!local) {
+        if (doc.data.deletedAt !== null) return 0;
+        const row = a.fromRemote(userId, doc);
+        if (!row) return 0;
+        await a.table.put(row);
+        return 1;
+      }
+      if (local.userId !== userId) return 0;
+      if ((local.baseVersion ?? 0) === doc.version) return 0; // already have this version (e.g. our own push)
+      if (local.syncStatus !== 'synced') return 0; // local edits pending: the push stage resolves it
+      if (doc.data.deletedAt !== null) {
+        await a.table.delete(doc.id);
+        return 1;
+      }
+      const row = a.fromRemote(userId, doc);
+      if (!row) return 0;
+      await a.table.put(row);
+      return 1;
+    });
+  }
+
+  async function pullEntity<T extends SyncRow>(a: Adapter<T>): Promise<number> {
+    const key = `cursor:${userId}:${a.entity}`;
+    let cursor = (await database.syncMeta.get(key))?.value ?? null;
     let applied = 0;
-    for (const doc of docs) {
-      await db.transaction('rw', db.notes, db.tasks, async () => {
-        const local = await a.table.get(doc.id);
-        if (!local) {
-          if (doc.data.deletedAt === null) {
-            await a.table.put(a.hydrate(doc.data, { localVersion: 1, baseRev: doc.rev, syncState: 'synced' }));
-            applied++;
-          }
-          return;
-        }
-        if (local.baseRev === doc.rev) return; // already have this revision (e.g. our own push)
-        if (local.syncState === 'pending') return; // push stage resolves it with compare-and-set
-        if (doc.data.deletedAt !== null) await a.table.delete(doc.id);
-        else await a.table.put(a.hydrate(doc.data, { localVersion: local.localVersion, baseRev: doc.rev, syncState: 'synced' }));
-        applied++;
-      });
+    for (let page = 0; page < 50; page++) {
+      const { docs, cursorMs } = await remote.pullSince(a.entity, cursor);
+      for (const doc of docs) applied += await applyRemote(a, doc);
+      const advanced = cursorMs !== null && cursorMs !== cursor;
+      if (cursorMs !== null) await database.syncMeta.put({ key, value: cursorMs });
+      cursor = cursorMs;
+      if (!advanced || docs.length < PULL_PAGE_SIZE) break;
     }
-    if (cursorMs !== null) await db.syncMeta.put({ key: cursorKey, value: cursorMs });
     return applied;
   }
 
+  /** AI history is append-only metadata (never note content): push whatever is still pending. */
+  async function pushHistory(): Promise<void> {
+    const pending = await database.aiHistory
+      .where('syncStatus')
+      .equals('pending')
+      .filter((r) => r.userId === userId)
+      .toArray();
+    for (let i = 0; i < pending.length; i += 200) {
+      const chunk = pending.slice(i, i + 200);
+      await remote.pushHistory(
+        chunk.map((r) => ({ id: r.id, taskType: r.taskType, source: r.source, createdAt: r.createdAt, durationMs: r.durationMs, inputChars: r.inputChars, noteId: r.noteId })),
+      );
+      await database.aiHistory.where('id').anyOf(chunk.map((r) => r.id)).modify({ syncStatus: 'synced' });
+    }
+  }
+
+  /* ---------------------------------------------------------------- orchestration */
+
   async function runOnce(): Promise<SyncResult> {
-    const result: SyncResult = { pushed: 0, pulled: 0, conflicts: 0, errors: 0, skipped: false };
-    for (const entry of await listPending(db)) {
+    const result: SyncResult = { pushed: 0, pulled: 0, conflicts: 0, errors: 0, skipped: false, lastError: null };
+
+    for (const entry of await listPending(database, userId)) {
       try {
         const { conflicted } = await (entry.entity === 'note' ? pushOne(noteAdapter, entry) : pushOne(taskAdapter, entry));
         result.pushed++;
         if (conflicted) result.conflicts++;
       } catch (e) {
+        if (isNetworkError(e)) {
+          result.lastError = 'Connection lost. Changes are kept and will sync later.';
+          break;
+        }
         result.errors++;
-        await markFailed(db, entry, e);
+        result.lastError = e instanceof Error ? e.message : String(e);
+        await markFailed(database, entry, e);
+        const table = entry.entity === 'note' ? database.notes : database.tasks;
+        await (table as EntityTable<SyncRow, 'id'>).where('id').equals(entry.entityId).modify({ syncStatus: 'error' });
       }
     }
+
     try {
       result.pulled += await pullEntity(noteAdapter);
       result.pulled += await pullEntity(taskAdapter);
+    } catch (e) {
+      if (!isNetworkError(e)) {
+        result.errors++;
+        result.lastError = e instanceof Error ? e.message : String(e);
+      }
+    }
+    try {
+      await pushHistory();
     } catch {
-      result.errors++;
+      /* history is best effort; it stays pending */
     }
     return result;
   }
 
   /** Cross-tab guard. Falls back to "just run" where Web Locks are unavailable. */
   async function withLock(): Promise<SyncResult> {
-    const locks = (globalThis as { navigator?: { locks?: any } }).navigator?.locks;
-    const skipped: SyncResult = { pushed: 0, pulled: 0, conflicts: 0, errors: 0, skipped: true };
+    const locks = (globalThis as { navigator?: { locks?: { request: (...a: unknown[]) => Promise<unknown> } } }).navigator?.locks;
     if (!locks) return runOnce();
-    return (await locks.request('memomind-sync', { ifAvailable: true }, async (lock: unknown) => (lock ? runOnce() : null))) ?? skipped;
+    const out = await locks.request(`memomind-sync-${userId}`, { ifAvailable: true }, async (lock: unknown) => (lock ? runOnce() : null));
+    return (out as SyncResult | null) ?? { pushed: 0, pulled: 0, conflicts: 0, errors: 0, skipped: true, lastError: null };
   }
 
   let inflight: Promise<SyncResult> | null = null;
 
-  /** Single-flight: concurrent callers share one run, so the same change is never pushed twice. */
+  /** Single-flight: concurrent callers share one run, so a change is never pushed twice. */
   function syncNow(): Promise<SyncResult> {
-    if (!isOnline()) return Promise.resolve({ pushed: 0, pulled: 0, conflicts: 0, errors: 0, skipped: true });
-    inflight ??= withLock().finally(() => {
-      inflight = null;
-    });
+    if (!isOnline()) {
+      return Promise.resolve({ pushed: 0, pulled: 0, conflicts: 0, errors: 0, skipped: true, lastError: null });
+    }
+    inflight ??= (async () => {
+      setStatus({ syncing: true });
+      try {
+        const r = await withLock();
+        setStatus({ syncing: false, lastSyncAt: r.skipped ? status.lastSyncAt : now(), lastError: r.lastError });
+        return r;
+      } catch (e) {
+        const message = e instanceof Error ? e.message : String(e);
+        setStatus({ syncing: false, lastError: message });
+        return { pushed: 0, pulled: 0, conflicts: 0, errors: 1, skipped: false, lastError: message };
+      } finally {
+        inflight = null;
+      }
+    })();
     return inflight;
   }
 
-  /** Sync on reconnect and on a timer. Returns a stop function. */
-  function startAutoSync(intervalMs = 30_000): () => void {
-    const onOnline = () => void syncNow();
-    globalThis.addEventListener?.('online', onOnline);
-    const timer = setInterval(() => void syncNow(), intervalMs);
-    void syncNow();
-    return () => {
-      globalThis.removeEventListener?.('online', onOnline);
-      clearInterval(timer);
-    };
-  }
-
-  return { syncNow, startAutoSync };
+  return { syncNow };
 }

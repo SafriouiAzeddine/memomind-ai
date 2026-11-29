@@ -1,34 +1,41 @@
-import type { MemoMindDB } from '../database/db';
-import type { QueueEntry, SyncEntity } from '../../types/models';
+import type { MemoMindDatabase, SyncEntity, SyncQueueEntry } from '../database/db';
 
-const keyOf = (entity: SyncEntity, id: string) => `${entity}:${id}`;
+export const queueKey = (userId: string, entity: SyncEntity, entityId: string) => `${userId}:${entity}:${entityId}`;
 
 /**
  * Add (or refresh) the pending push for a record. Coalesces by key: ten edits to one note
- * produce ONE queue entry, which is how we avoid duplicated sync operations.
- * Call inside the same Dexie transaction as the data write (include db.syncQueue in the tx).
+ * make ONE queue entry, which is how duplicated sync operations are avoided.
+ * Call inside the same Dexie transaction as the data write (include database.syncQueue in it).
  */
-export async function enqueue(db: MemoMindDB, entity: SyncEntity, entityId: string, now = Date.now()): Promise<void> {
-  const key = keyOf(entity, entityId);
-  const existing = await db.syncQueue.where('key').equals(key).first();
+export async function enqueue(
+  database: MemoMindDatabase,
+  userId: string,
+  entity: SyncEntity,
+  entityId: string,
+  now = Date.now(),
+): Promise<void> {
+  const key = queueKey(userId, entity, entityId);
+  const existing = await database.syncQueue.where('key').equals(key).first();
   if (existing?.seq !== undefined) {
-    await db.syncQueue.update(existing.seq, { enqueuedAt: now });
+    await database.syncQueue.update(existing.seq, { enqueuedAt: now });
   } else {
-    await db.syncQueue.add({ key, entity, entityId, enqueuedAt: now, attempts: 0, lastError: null });
+    await database.syncQueue.add({ key, userId, entity, entityId, enqueuedAt: now, attempts: 0, lastError: null });
   }
 }
 
-export const listPending = (db: MemoMindDB): Promise<QueueEntry[]> => db.syncQueue.orderBy('seq').toArray();
+export const listPending = (database: MemoMindDatabase, userId: string): Promise<SyncQueueEntry[]> =>
+  database.syncQueue.where('userId').equals(userId).sortBy('seq');
 
-export const pendingCount = (db: MemoMindDB): Promise<number> => db.syncQueue.count();
+export const pendingCount = (database: MemoMindDatabase, userId: string): Promise<number> =>
+  database.syncQueue.where('userId').equals(userId).count();
 
-export async function removeEntry(db: MemoMindDB, entry: QueueEntry): Promise<void> {
-  if (entry.seq !== undefined) await db.syncQueue.delete(entry.seq);
+export async function removeEntry(database: MemoMindDatabase, entry: SyncQueueEntry): Promise<void> {
+  if (entry.seq !== undefined) await database.syncQueue.delete(entry.seq);
 }
 
-export async function markFailed(db: MemoMindDB, entry: QueueEntry, error: unknown): Promise<void> {
+export async function markFailed(database: MemoMindDatabase, entry: SyncQueueEntry, error: unknown): Promise<void> {
   if (entry.seq === undefined) return;
-  await db.syncQueue.update(entry.seq, {
+  await database.syncQueue.update(entry.seq, {
     attempts: entry.attempts + 1,
     lastError: error instanceof Error ? error.message : String(error),
   });

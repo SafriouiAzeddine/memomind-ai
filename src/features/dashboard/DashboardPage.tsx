@@ -1,14 +1,16 @@
 import { useMemo } from 'react';
-import { Plus, Sparkles } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
-import { getCategories, useNoteStore } from '../notes/noteStore';
+import { LocalAIPanel } from '../ai/LocalAIPanel';
+import { getCategories } from '../notes/noteStore';
+import { useNotes } from '../notes/useNotes';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export default function DashboardPage() {
   const navigate = useNavigate();
-  const notes = useNoteStore((s) => s.notes);
+  const { notes } = useNotes();
 
   const recent = useMemo(() => [...notes].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 5), [notes]);
   const favorites = notes.filter((n) => n.isFavorite).length;
@@ -66,15 +68,7 @@ export default function DashboardPage() {
             </dl>
           </section>
 
-          <section aria-labelledby="ai" className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-            <h2 id="ai" className="flex items-center gap-2 text-sm font-semibold text-slate-900">
-              <Sparkles size={15} aria-hidden="true" />
-              AI usage
-            </h2>
-            <p className="mt-2 text-sm leading-relaxed text-slate-500">
-              AI is not connected yet. Once it is, this panel will show how many requests ran on your device and how many in the cloud.
-            </p>
-          </section>
+          <LocalAIPanel />
         </div>
       </div>
     </div>

@@ -1,5 +1,9 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { MainLayout } from '../components/layout/MainLayout';
+import { AuthProvider } from '../features/auth/AuthProvider';
+import LoginPage from '../features/auth/LoginPage';
+import RegisterPage from '../features/auth/RegisterPage';
+import { PublicOnly, RequireAuth } from '../features/auth/RequireAuth';
 import DashboardPage from '../features/dashboard/DashboardPage';
 import NoteEditor from '../features/notes/NoteEditor';
 import NotesPage from '../features/notes/NotesPage';
@@ -18,20 +22,30 @@ function ComingSoon({ title, text }: { title: string; text: string }) {
 export default function App() {
   return (
     <BrowserRouter>
-      <Routes>
-        <Route element={<MainLayout />}>
-          <Route index element={<DashboardPage />} />
-          <Route path="notes" element={<NotesPage variant="all" />} />
-          <Route path="notes/new" element={<NoteEditor />} />
-          <Route path="notes/:id" element={<NoteEditor />} />
-          <Route path="favorites" element={<NotesPage variant="favorites" />} />
-          <Route path="categories" element={<NotesPage variant="categories" />} />
-          <Route path="tasks" element={<ComingSoon title="Tasks" text="Tasks arrive in the next phase, linked to the notes they come from." />} />
-          <Route path="ai" element={<ComingSoon title="AI Assistant" text="The AI assistant will connect here through Firebase AI Logic." />} />
-          <Route path="settings" element={<ComingSoon title="Settings" text="Account, theme and AI preferences will live here." />} />
+      <AuthProvider>
+        <Routes>
+          <Route element={<PublicOnly />}>
+            <Route path="login" element={<LoginPage />} />
+            <Route path="register" element={<RegisterPage />} />
+          </Route>
+
+          <Route element={<RequireAuth />}>
+            <Route element={<MainLayout />}>
+              <Route index element={<DashboardPage />} />
+              <Route path="notes" element={<NotesPage variant="all" />} />
+              <Route path="notes/new" element={<NoteEditor />} />
+              <Route path="notes/:id" element={<NoteEditor />} />
+              <Route path="favorites" element={<NotesPage variant="favorites" />} />
+              <Route path="categories" element={<NotesPage variant="categories" />} />
+              <Route path="tasks" element={<ComingSoon title="Tasks" text="Tasks arrive in the next phase, linked to the notes they come from." />} />
+              <Route path="ai" element={<ComingSoon title="AI Assistant" text="The AI assistant will connect here through Firebase AI Logic." />} />
+              <Route path="settings" element={<ComingSoon title="Settings" text="Account, theme and AI preferences will live here." />} />
+            </Route>
+          </Route>
+
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Route>
-      </Routes>
+        </Routes>
+      </AuthProvider>
     </BrowserRouter>
   );
 }

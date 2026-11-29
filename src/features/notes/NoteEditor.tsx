@@ -1,17 +1,27 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { KeyboardEvent } from 'react';
-import { ArrowLeft, Save, Sparkles, Star, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, Cloud, Copy, Cpu, Loader2, Save, Sparkles, Star, Trash2, X } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
 import { Input, Textarea } from '../../components/ui/Input';
 import { Modal } from '../../components/ui/Modal';
+import { useLocalAIState } from '../../hooks/useLocalAI';
+import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import { summarizeNote } from '../../services/ai/aiService';
+import type { SummaryResult } from '../../services/ai/aiTypes';
 import type { Note } from '../../types/Note';
-import { getCategories, useNoteStore } from './noteStore';
+import { useAuth } from '../auth/authContext';
+import { createNoteForUser, removeNote, saveNote } from './noteService';
+import { getCategories } from './noteStore';
+import { useNotes } from './useNotes';
 
 /** Route wrapper: remounts the form when the note id changes, so drafts never leak between notes. */
 export default function NoteEditor() {
   const { id } = useParams();
-  const existing = useNoteStore((s) => (id ? s.notes.find((n) => n.id === id) : undefined));
+  const { notes, loading } = useNotes();
+  const existing = id ? notes.find((n) => n.id === id) : undefined;
+
+  if (id && loading) return null;
 
   if (id && !existing) {
     return (
@@ -28,10 +38,11 @@ export default function NoteEditor() {
 
 function EditorForm({ note }: { note?: Note }) {
   const navigate = useNavigate();
-  const addNote = useNoteStore((s) => s.addNote);
-  const updateNote = useNoteStore((s) => s.updateNote);
-  const deleteNote = useNoteStore((s) => s.deleteNote);
-  const categories = useNoteStore((s) => getCategories(s.notes));
+  const { user } = useAuth();
+  const { notes } = useNotes();
+  const categories = useMemo(() => getCategories(notes), [notes]);
+  const ai = useLocalAIState();
+  const online = useOnlineStatus();
 
   const [title, setTitle] = useState(note?.title ?? '');
   const [content, setContent] = useState(note?.content ?? '');
@@ -43,6 +54,10 @@ function EditorForm({ note }: { note?: Note }) {
   const [saved, setSaved] = useState(false);
   const [notice, setNotice] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [summarizing, setSummarizing] = useState(false);
+  const [summary, setSummary] = useState<SummaryResult | null>(null);
+  const [aiError, setAiError] = useState('');
+  const [copied, setCopied] = useState(false);
 
   const addTag = (raw: string) => {
     const t = raw.trim().replace(/^#/, '');
@@ -59,7 +74,7 @@ function EditorForm({ note }: { note?: Note }) {
     }
   };
 
-  const save = () => {
+  const save = async () => {
     if (!title.trim() && !content.trim()) {
       setError('Add a title or some content before saving.');
       return;
@@ -70,17 +85,67 @@ function EditorForm({ note }: { note?: Note }) {
     setTags(finalTags);
     setTagInput('');
 
-    if (note) {
-      updateNote(note.id, fields);
-      setSaved(true);
-      window.setTimeout(() => setSaved(false), 2000);
-    } else {
-      const now = Date.now();
-      const id = crypto.randomUUID();
-      addNote({ id, ...fields, createdAt: now, updatedAt: now });
-      navigate(`/notes/${id}`, { replace: true });
+    try {
+      if (note) {
+        await saveNote(note.id, fields);
+        setSaved(true);
+        window.setTimeout(() => setSaved(false), 2000);
+      } else {
+        if (!user) throw new Error('Sign in to save notes.');
+        const created = await createNoteForUser(user.uid, fields);
+        navigate(`/notes/${created.id}`, { replace: true });
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'The note could not be saved.');
     }
   };
+
+  const runSummary = async () => {
+    if (!content.trim()) {
+      setAiError('Write some content first, then summarize.');
+      return;
+    }
+    setAiError('');
+    setNotice('');
+    setSummary(null);
+    setSummarizing(true);
+    try {
+      setSummary(await summarizeNote({ text: content, noteId: note?.id ?? null }));
+    } catch (e) {
+      // Log the technical error (never the note text). Cloud failures are often App Check or Firebase config.
+      console.error('Summarize failed:', e);
+      // AIUnavailableError and AIOutputError already carry a user-readable message.
+      setAiError(e instanceof Error ? e.message : 'The summary could not be created.');
+    } finally {
+      setSummarizing(false);
+    }
+  };
+
+  /** Adds the summary after the original text. Nothing is saved until the user clicks Save. */
+  const insertSummary = () => {
+    if (!summary) return;
+    setContent((c) => `${c.trimEnd()}\n\nSummary\n${summary.summary}\n`);
+    setSummary(null);
+    setNotice('Summary added at the end of the note. Click Save to keep it.');
+  };
+
+  const copySummary = async () => {
+    if (!summary) return;
+    try {
+      await navigator.clipboard.writeText(summary.summary);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    } catch {
+      setAiError('Copying is not allowed here. Select the text and copy it manually.');
+    }
+  };
+
+  const aiHint =
+    ai.status === 'available'
+      ? "Runs on your device when possible. If it can't, the note text is sent to Google's cloud model."
+      : online
+        ? "Runs in the cloud: the note text is sent to Google's Gemini model."
+        : 'AI needs an Internet connection or a prepared local model. Your notes still work offline.';
 
   return (
     <div className="mx-auto max-w-3xl">
@@ -148,11 +213,65 @@ function EditorForm({ note }: { note?: Note }) {
             {error}
           </p>
         )}
+        {aiError && (
+          <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+            {aiError}
+          </p>
+        )}
         {notice && (
-          <p role="status" className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
-            <Sparkles size={14} aria-hidden="true" />
+          <p role="status" className="rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-600">
             {notice}
           </p>
+        )}
+
+        {summarizing && (
+          <p role="status" className="flex items-center gap-2 text-sm text-slate-500">
+            <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+            Creating your summary…
+          </p>
+        )}
+
+        {summary && (
+          <section aria-label="Summary" className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-semibold text-slate-900">Summary</h2>
+              {summary.source === 'ON_DEVICE' && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
+                  <Cpu size={13} aria-hidden="true" />
+                  Ran on your device
+                </span>
+              )}
+              {summary.source === 'IN_CLOUD' && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
+                  <Cloud size={13} aria-hidden="true" />
+                  Ran in the cloud
+                </span>
+              )}
+              {summary.source === 'UNKNOWN' && (
+                <span className="rounded-full bg-slate-200 px-2.5 py-1 text-xs font-medium text-slate-600">Source not reported</span>
+              )}
+            </div>
+            <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-slate-800">{summary.summary}</p>
+            <p className="mt-2 text-xs text-slate-500">
+              {summary.source === 'IN_CLOUD'
+                ? "Your note text was sent to Google's cloud model for this request. "
+                : summary.source === 'ON_DEVICE'
+                  ? 'Your note text stayed on this device. '
+                  : ''}
+              Took {(summary.durationMs / 1000).toFixed(1)} s.
+            </p>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button variant="primary" size="sm" onClick={insertSummary}>
+                Insert into note
+              </Button>
+              <Button size="sm" onClick={copySummary} icon={copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}>
+                {copied ? 'Copied' : 'Copy'}
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => setSummary(null)}>
+                Dismiss
+              </Button>
+            </div>
+          </section>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
@@ -165,13 +284,17 @@ function EditorForm({ note }: { note?: Note }) {
               {isFavorite ? 'Favorited' : 'Favorite'}
             </Button>
             <Button
-              icon={<Sparkles size={15} aria-hidden="true" />}
-              onClick={() => setNotice('Summarize will be connected in Phase 3, with Firebase AI Logic.')}
+              onClick={runSummary}
+              disabled={summarizing}
+              icon={
+                summarizing ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Sparkles size={15} aria-hidden="true" />
+              }
             >
-              Summarize
+              {summarizing ? 'Summarizing…' : 'Summarize Note'}
             </Button>
           </div>
 
+          <p className="basis-full text-xs text-slate-400">{aiHint}</p>
           <div className="flex items-center gap-2">
             {saved && (
               <span role="status" className="text-sm text-emerald-700">
@@ -199,8 +322,8 @@ function EditorForm({ note }: { note?: Note }) {
             <Button onClick={() => setConfirmDelete(false)}>Keep note</Button>
             <Button
               variant="destructive"
-              onClick={() => {
-                if (note) deleteNote(note.id);
+              onClick={async () => {
+                if (note) await removeNote(note.id);
                 navigate('/notes', { replace: true });
               }}
             >
