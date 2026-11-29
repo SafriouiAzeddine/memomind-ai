@@ -1,4 +1,3 @@
-import type { EntityTable } from 'dexie';
 import { z } from 'zod';
 import type { LocalNote, LocalTask, MemoMindDatabase, NoteVersion, SyncEntity, SyncQueueEntry, SyncStatus } from '../database/db';
 import { MAX_VERSIONS_PER_NOTE, resolveConflict } from './conflictResolver';
@@ -102,9 +101,15 @@ interface VersionSnapshot {
   updatedAt: number;
 }
 
+interface SyncTable<T extends SyncRow> {
+  get(key: string): Promise<T | undefined>;
+  put(item: T): Promise<unknown>;
+  delete(key: string): Promise<unknown>;
+}
+
 interface Adapter<T extends SyncRow> {
   entity: SyncEntity;
-  table: EntityTable<T, 'id'>;
+  table: SyncTable<T>;
   toRemote(row: T): RemoteFields;
   /** null when the remote document is malformed. Never guess: skip it. */
   fromRemote(userId: string, doc: RemoteDoc): T | null;
@@ -145,7 +150,7 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
 
   const noteAdapter: Adapter<LocalNote> = {
     entity: 'note',
-    table: database.notes,
+    table: database.notes as unknown as SyncTable<LocalNote>,
     toRemote: (n) => ({
       title: n.title,
       content: n.content,
@@ -171,7 +176,7 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
 
   const taskAdapter: Adapter<LocalTask> = {
     entity: 'task',
-    table: database.tasks,
+     table: database.tasks as unknown as SyncTable<LocalTask>,
     toRemote: (t) => ({
       title: t.title,
       noteId: t.noteId,
@@ -348,8 +353,11 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
         result.errors++;
         result.lastError = e instanceof Error ? e.message : String(e);
         await markFailed(database, entry, e);
-        const table = entry.entity === 'note' ? database.notes : database.tasks;
-        await (table as EntityTable<SyncRow, 'id'>).where('id').equals(entry.entityId).modify({ syncStatus: 'error' });
+        if (entry.entity === 'note') {
+          await database.notes.where('id').equals(entry.entityId).modify({ syncStatus: 'error' });
+        } else {
+          await database.tasks.where('id').equals(entry.entityId).modify({ syncStatus: 'error' });
+        }
       }
     }
 
