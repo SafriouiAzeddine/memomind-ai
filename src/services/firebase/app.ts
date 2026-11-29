@@ -24,43 +24,34 @@ export const firebaseApp: FirebaseApp = initializeApp(firebaseConfig);
 /**
  * Initialize App Check exactly once.
  */
-function initAppCheck(): AppCheck | null {
-  const isDevelopment = import.meta.env.DEV;
+const isLocalhost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
-  // Debug provider is only for local development.
-  if (isDevelopment) {
-    (
-      self as unknown as {
-        FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string;
-      }
-    ).FIREBASE_APPCHECK_DEBUG_TOKEN =
-      import.meta.env.VITE_APPCHECK_DEBUG_TOKEN || true;
+function initAppCheck(): AppCheck | null {
+  const debugGlobal = self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string };
+
+  if (import.meta.env.DEV && isLocalhost) {
+    // Debug provider: local development only.
+    debugGlobal.FIREBASE_APPCHECK_DEBUG_TOKEN = import.meta.env.VITE_APPCHECK_DEBUG_TOKEN || true;
+  } else {
+    // Never allow debug mode on a real domain, whatever sets it.
+    delete debugGlobal.FIREBASE_APPCHECK_DEBUG_TOKEN;
   }
 
   const siteKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY;
-
-  if (!siteKey && !isDevelopment) {
-    console.error(
-      'App Check initialization failed: VITE_RECAPTCHA_ENTERPRISE_SITE_KEY is missing.'
-    );
+  if (!siteKey && !isLocalhost) {
+    console.error('App Check initialization failed: VITE_RECAPTCHA_ENTERPRISE_SITE_KEY is missing.');
     return null;
   }
 
   return initializeAppCheck(firebaseApp, {
-    provider: new ReCaptchaEnterpriseProvider(
-      siteKey || 'debug-placeholder'
-    ),
+    provider: new ReCaptchaEnterpriseProvider(siteKey || 'debug-placeholder'),
     isTokenAutoRefreshEnabled: true,
   });
 }
 
-// Initialize once.
 export const appCheck = initAppCheck();
 
-// Force the first token request only in development,
-// so that the debug token can be registered in Firebase Console.
-// Request a first token at startup (dev AND production) so any App Check
-// failure shows up immediately in the console and in the Network tab.
+// Request a first token at startup so any App Check failure is visible immediately.
 if (appCheck) {
   getToken(appCheck).catch((error) => {
     console.warn('App Check token request failed:', error);
