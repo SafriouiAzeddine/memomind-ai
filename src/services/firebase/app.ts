@@ -1,5 +1,5 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
-import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
+import { initializeAppCheck, getToken, ReCaptchaEnterpriseProvider, type AppCheck } from 'firebase/app-check';
 
 /**
  * Single Firebase initialization point. Do not call initializeApp anywhere else.
@@ -23,7 +23,7 @@ export const firebaseApp: FirebaseApp = initializeApp(firebaseConfig);
  * so cloud inference fails without it.
  * Dev: debug provider (register the printed token in the console, never commit it).
  */
-function initAppCheck(): void {
+function initAppCheck(): AppCheck | null {
   if (import.meta.env.DEV) {
     (self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string }).FIREBASE_APPCHECK_DEBUG_TOKEN =
       import.meta.env.VITE_APPCHECK_DEBUG_TOKEN || true;
@@ -31,11 +31,20 @@ function initAppCheck(): void {
   const siteKey = import.meta.env.VITE_RECAPTCHA_ENTERPRISE_SITE_KEY;
   if (!siteKey && !import.meta.env.DEV) {
     console.warn('App Check: VITE_RECAPTCHA_ENTERPRISE_SITE_KEY is missing; AI Logic requests will be rejected.');
-    return;
+    return null;
   }
-  initializeAppCheck(firebaseApp, {
+  return initializeAppCheck(firebaseApp, {
     provider: new ReCaptchaEnterpriseProvider(siteKey ?? 'debug-placeholder'),
     isTokenAutoRefreshEnabled: true,
+  });
+}
+
+export const appCheck = initAppCheck();
+
+// Dev only: force a first token request so the debug token is printed in the console.
+if (import.meta.env.DEV && appCheck) {
+  getToken(appCheck).catch(() => {
+    /* expected until the token is registered in the Firebase console */
   });
 }
 
