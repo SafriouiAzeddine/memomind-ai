@@ -59,8 +59,10 @@ export const appCheck = initAppCheck();
 
 // Force the first token request only in development,
 // so that the debug token can be registered in Firebase Console.
-if (import.meta.env.DEV && appCheck) {
+// Request a first token at startup (dev AND production) so any App Check
+// failure shows up immediately in the console and in the Network tab.
+if (appCheck) {
   getToken(appCheck).catch((error) => {
-    console.warn('App Check debug token request:', error);
+    console.warn('App Check token request failed:', error);
   });
 }
