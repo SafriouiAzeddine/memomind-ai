@@ -9,7 +9,13 @@ export type AITaskType =
   | 'rewrite'
   | 'grammar'
   | 'translate'
-  | 'search';
+  | 'search'
+  | 'analyzeDocument'
+  | 'compareNotes'
+  | 'contradictions'
+  | 'structuredReport'
+  | 'multiTasks'
+  | 'intelligentSearch';
 
 /** Mirrors the values returned by Chrome's LanguageModel.availability(), plus two of our own. */
 export type LocalModelStatus =
@@ -23,7 +29,6 @@ export type LocalModelStatus =
 export type HybridMode =
   | 'PREFER_ON_DEVICE'
   | 'ONLY_ON_DEVICE'
-  | 'PREFER_IN_CLOUD'
   | 'ONLY_IN_CLOUD';
 
 export interface AISettings {
@@ -40,10 +45,12 @@ export const DEFAULT_AI_SETTINGS: AISettings = {
 
 export interface AIInput {
   text: string;
-  /** For 'translate'. BCP-47 language code, e.g. "en", "fr". */
+  /** For 'translate'. BCP-47 language code or name, e.g. "en", "fr". */
   targetLanguage?: string;
-  /** For 'search'. */
+  /** For 'search' / 'intelligentSearch'. */
   question?: string;
+  /** Optional tone/instructions for 'rewrite'. */
+  style?: string;
   noteId?: string | null;
 }
 

@@ -1,20 +1,35 @@
-import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
-import tailwindcss from '@tailwindcss/vite'
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+import { defineConfig } from 'vite';
+import { VitePWA } from 'vite-plugin-pwa';
 
 // https://vite.dev/config/
 export default defineConfig({
   devtools: {
-    // Remove this `apply` property to enable devtools for build as well
     apply: 'serve',
   },
-  plugins: [react(), tailwindcss()],
-})
-import { VitePWA } from 'vite-plugin-pwa';
-plugins: [react(), tailwindcss(), VitePWA({
-  registerType: 'autoUpdate',
-  manifest: { name: 'MemoMind AI', short_name: 'MemoMind', theme_color: '#ffffff',
-    display: 'standalone', start_url: '/',
-    icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
-    { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }] }
-})]
+  plugins: [
+    react(),
+    tailwindcss(),
+    VitePWA({
+      registerType: 'autoUpdate',
+      includeAssets: ['favicon.svg', 'icons.svg'],
+      manifest: {
+        name: 'MemoMind AI',
+        short_name: 'MemoMind',
+        description: 'Hybrid on-device and cloud AI smart notes & task manager',
+        theme_color: '#2563eb',
+        background_color: '#f8fafc',
+        display: 'standalone',
+        start_url: '/',
+        icons: [
+          { src: '/favicon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' },
+        ],
+      },
+      workbox: {
+        globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
+        navigateFallback: '/index.html',
+      },
+    }),
+  ],
+});

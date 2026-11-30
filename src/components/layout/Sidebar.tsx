@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router-dom';
-import { Brain, FileText, Folder, LayoutDashboard, ListChecks, Settings, Sparkles, Star, X } from 'lucide-react';
+import { Brain, FileText, Folder, FolderTree, LayoutDashboard, ListChecks, Settings, Sparkles, Star, X } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 
 interface NavItem {
@@ -13,6 +13,7 @@ const items: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/notes', label: 'All Notes', icon: FileText },
   { to: '/favorites', label: 'Favorites', icon: Star },
+  { to: '/folders', label: 'Folders', icon: FolderTree },
   { to: '/categories', label: 'Categories', icon: Folder },
   { to: '/tasks', label: 'Tasks', icon: ListChecks },
   { to: '/ai', label: 'AI Assistant', icon: Sparkles },

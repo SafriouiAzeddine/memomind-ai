@@ -24,6 +24,10 @@ export function createModelAvailability(deps: ModelAvailabilityDeps) {
   async function refresh(): Promise<LocalModelState> {
     report = await deps.assess();
     // Do not clobber an in-progress download with a stale probe result.
+    if (enabling && state.status === 'downloading') {
+      set({ checkedAt: deps.now() });
+      return state;
+    }
     set({ status: report.localModelStatus, checkedAt: deps.now() });
     return state;
   }

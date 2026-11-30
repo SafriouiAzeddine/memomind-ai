@@ -24,9 +24,11 @@ export const firebaseApp: FirebaseApp = initializeApp(firebaseConfig);
 /**
  * Initialize App Check exactly once.
  */
-const isLocalhost = ['localhost', '127.0.0.1'].includes(window.location.hostname);
+const isLocalhost =
+  typeof window !== 'undefined' && ['localhost', '127.0.0.1'].includes(window.location.hostname);
 
 function initAppCheck(): AppCheck | null {
+  if (typeof window === 'undefined') return null;
   const debugGlobal = self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string };
 
   if (import.meta.env.DEV && isLocalhost) {

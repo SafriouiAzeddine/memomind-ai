@@ -1,46 +1,48 @@
 import { Menu, Plus, Search, Sparkles, Wifi, WifiOff } from 'lucide-react';
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
+import { useAISettings } from '../../hooks/useAISettings';
 import { useLocalAIState } from '../../hooks/useLocalAI';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import { describeExecutionScenario } from '../../services/ai/aiService';
 import { Button } from '../ui/Button';
 import { SyncBadge } from './SyncBadge';
 import { UserMenu } from './UserMenu';
 
-const LIST_ROUTES = ['/notes', '/favorites', '/categories'];
+const LIST_ROUTES = ['/notes', '/favorites', '/folders', '/categories'];
 
 /**
- * Shows the route AI requests will take. The source of each completed request
- * (on device or cloud) is shown next to its result, straight from the SDK.
+ * Shows the active execution scenario (A: Local Offline, B: Hybrid, C: Cloud Fallback).
+ * The authoritative source of each completed request is shown next to its result.
  */
 function AIStatusBadge({ online }: { online: boolean }) {
   const ai = useLocalAIState();
+  const { settings } = useAISettings();
+  const scenario = describeExecutionScenario(ai, online, settings);
+
   let style = 'bg-blue-50 text-blue-700';
-  let label = 'Cloud AI';
-  let title = 'AI requests run in the cloud';
+  let label = scenario.badge;
 
   if (ai.status === 'unknown') {
     style = 'bg-slate-100 text-slate-600';
     label = 'Checking AI…';
-    title = 'Checking whether this device can run AI locally';
   } else if (ai.status === 'downloading') {
     style = 'bg-amber-50 text-amber-700';
     label = `Local AI ${Math.round((ai.downloadProgress ?? 0) * 100)}%`;
-    title = 'Local model is downloading';
-  } else if (ai.status === 'available') {
+  } else if (scenario.tone === 'good') {
     style = 'bg-emerald-50 text-emerald-700';
-    label = 'Local AI ready';
-    title = 'Requests try your device first';
-  } else if (!online) {
+  } else if (scenario.tone === 'warn') {
     style = 'bg-slate-100 text-slate-600';
-    label = 'AI unavailable offline';
-    title = 'Local AI is not ready and you are offline. Notes still work.';
   }
 
   return (
-    <span title={title} className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium md:inline-flex ${style}`}>
+    <Link
+      to="/settings"
+      title={scenario.description}
+      className={`hidden items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium transition-opacity hover:opacity-85 md:inline-flex ${style}`}
+    >
       <Sparkles size={13} aria-hidden="true" />
       {label}
-    </span>
+    </Link>
   );
 }
 

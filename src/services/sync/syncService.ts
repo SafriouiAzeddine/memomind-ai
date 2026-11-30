@@ -62,6 +62,7 @@ export const syncStatusStore = {
 const noteSchema = z.object({
   title: z.string().default(''),
   content: z.string().default(''),
+  folder: z.string().default(''),
   category: z.string().default(''),
   tags: z.array(z.string()).default([]),
   isFavorite: z.boolean().default(false),
@@ -95,6 +96,7 @@ interface VersionSnapshot {
   id: string;
   title: string;
   content: string;
+  folder: string;
   category: string;
   tags: string[];
   version: number;
@@ -154,6 +156,7 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
     toRemote: (n) => ({
       title: n.title,
       content: n.content,
+      folder: n.folder ?? '',
       category: n.category,
       tags: n.tags,
       isFavorite: n.isFavorite,
@@ -167,10 +170,10 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
       const { deletedAt, ...rest } = p.data;
       return { id: doc.id, userId: uid, ...rest, version: doc.version, baseVersion: doc.version, syncStatus: 'synced', ...(deletedAt !== null ? { deletedAt } : {}) };
     },
-    snapshotLocal: (n) => ({ id: n.id, title: n.title, content: n.content, category: n.category, tags: n.tags, version: n.version, updatedAt: n.updatedAt }),
+    snapshotLocal: (n) => ({ id: n.id, title: n.title, content: n.content, folder: n.folder ?? '', category: n.category, tags: n.tags, version: n.version, updatedAt: n.updatedAt }),
     snapshotRemote: (doc) => {
       const p = noteSchema.safeParse(doc.data);
-      return p.success ? { id: doc.id, title: p.data.title, content: p.data.content, category: p.data.category, tags: p.data.tags, version: doc.version, updatedAt: p.data.updatedAt } : null;
+      return p.success ? { id: doc.id, title: p.data.title, content: p.data.content, folder: p.data.folder, category: p.data.category, tags: p.data.tags, version: doc.version, updatedAt: p.data.updatedAt } : null;
     },
   };
 
@@ -202,6 +205,7 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
       noteId: snap.id,
       title: snap.title,
       content: snap.content,
+      folder: snap.folder,
       category: snap.category,
       tags: snap.tags,
       version: snap.version,

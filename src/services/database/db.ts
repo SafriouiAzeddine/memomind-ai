@@ -12,6 +12,7 @@ export interface LocalNote {
   title: string;
   content: string;
 
+  folder?: string;
   category: string;
   tags: string[];
 
@@ -75,6 +76,7 @@ export interface NoteVersion {
   noteId: string;
   title: string;
   content: string;
+  folder?: string;
   category: string;
   tags: string[];
   version: number;

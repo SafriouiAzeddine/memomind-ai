@@ -1,7 +1,7 @@
 import { enqueue } from '../sync/syncQueue';
 import { db, type LocalNote, type MemoMindDatabase } from './db';
 
-export type NoteUpdates = Partial<Pick<LocalNote, 'title' | 'content' | 'category' | 'tags' | 'isFavorite'>>;
+export type NoteUpdates = Partial<Pick<LocalNote, 'title' | 'content' | 'folder' | 'category' | 'tags' | 'isFavorite'>>;
 
 /**
  * Every write goes to IndexedDB first. The queue entry is written in the SAME transaction,

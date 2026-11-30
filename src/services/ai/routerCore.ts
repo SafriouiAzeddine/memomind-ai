@@ -125,7 +125,7 @@ export function createAIRouter(deps: RouterDeps) {
     let data: unknown;
     try {
       data = def.parse(out.text);
-    } catch (e) {
+    } catch {
       throw new AIOutputError('The model returned an unexpected format. Try again.', out.text);
     }
     return { data: data as T, text: out.text, source: out.source, taskType: type, durationMs };

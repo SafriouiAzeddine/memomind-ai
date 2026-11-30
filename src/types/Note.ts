@@ -3,6 +3,7 @@ export interface Note {
   title: string;
   content: string;
 
+  folder?: string;
   category: string;
   tags: string[];
 
