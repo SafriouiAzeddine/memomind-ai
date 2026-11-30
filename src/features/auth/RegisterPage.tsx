@@ -29,7 +29,7 @@ export default function RegisterPage() {
     }
     setBusy(true);
     try {
-      await registerUser(email, password, name); // signed in automatically; the router redirects
+      await registerUser(email, password, name);
     } catch (err) {
       setError(authErrorMessage(err));
     } finally {
@@ -38,7 +38,7 @@ export default function RegisterPage() {
   };
 
   return (
-    <AuthShell title="Create your account" subtitle="Your notes stay on this device and sync across your devices.">
+    <AuthShell title="Create your account" subtitle="Your study library stays local-first and syncs across devices.">
       <form onSubmit={submit} className="space-y-4">
         <Input label="Name (optional)" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} />
         <Input label="Email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -60,21 +60,21 @@ export default function RegisterPage() {
           onChange={(e) => setConfirm(e.target.value)}
         />
         {!online && (
-          <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-300">
             You are offline. Creating an account needs an Internet connection.
           </p>
         )}
         {error && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">
             {error}
           </p>
         )}
-        <Button type="submit" variant="primary" className="w-full" disabled={busy || !online}>
+        <Button type="submit" variant="primary" className="w-full" loading={busy} disabled={!online}>
           {busy ? 'Creating account…' : 'Create account'}
         </Button>
-        <p className="text-center text-sm text-slate-500">
+        <p className="text-center text-xs text-slate-500 dark:text-slate-400">
           Already have an account?{' '}
-          <Link to="/login" className="text-blue-700 hover:underline">
+          <Link to="/login" className="font-medium text-indigo-600 hover:underline dark:text-indigo-400">
             Sign in
           </Link>
         </p>

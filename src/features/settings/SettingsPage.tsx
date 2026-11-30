@@ -1,14 +1,19 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
-import { Cloud, Cpu, RefreshCw, Shield, Wifi, WifiOff } from 'lucide-react';
+import { Cloud, Cpu, Monitor, Moon, RefreshCw, Shield, Sun, Wifi, WifiOff } from 'lucide-react';
+import { Badge } from '../../components/ui/Badge';
 import { Button } from '../../components/ui/Button';
+import { Card } from '../../components/ui/Card';
+import { DataTable, type DataColumn } from '../../components/ui/DataTable';
 import { SourceBadge } from '../../components/ui/SourceBadge';
+import { StatCard } from '../../components/ui/StatCard';
 import { useAIHistory } from '../../hooks/useAIHistory';
 import { useAISettings } from '../../hooks/useAISettings';
 import { useLocalAIState } from '../../hooks/useLocalAI';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
+import { useTheme, type ThemeMode } from '../../hooks/useTheme';
 import { describeExecutionScenario, resetLocalSuspension } from '../../services/ai/aiService';
-import { db } from '../../services/database/db';
+import { db, type LocalAIHistory } from '../../services/database/db';
 import { syncNowManually } from '../../services/sync/syncManager';
 import { syncStatusStore } from '../../services/sync/syncService';
 import { useAuth } from '../auth/authContext';
@@ -16,11 +21,18 @@ import { LocalAIPanel } from '../ai/LocalAIPanel';
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'short', timeStyle: 'short' });
 
+const themeOptions: { id: ThemeMode; label: string; icon: typeof Sun }[] = [
+  { id: 'light', label: 'Light', icon: Sun },
+  { id: 'dark', label: 'Dark', icon: Moon },
+  { id: 'system', label: 'System', icon: Monitor },
+];
+
 export default function SettingsPage() {
   const { user } = useAuth();
   const online = useOnlineStatus();
   const localAI = useLocalAIState();
   const { settings, updateSettings } = useAISettings();
+  const { mode: themeMode, setTheme } = useTheme();
   const history = useAIHistory(50);
   const sync = useSyncExternalStore(syncStatusStore.subscribe, syncStatusStore.get);
   const pendingCount = useLiveQuery(
@@ -39,25 +51,87 @@ export default function SettingsPage() {
     return { total: history.length, onDevice, inCloud, avgMs };
   }, [history]);
 
+  const columns: DataColumn<LocalAIHistory>[] = [
+    {
+      key: 'task',
+      header: 'Task',
+      render: (h) => <span className="font-medium text-slate-900 dark:text-slate-100">{h.taskType}</span>,
+    },
+    {
+      key: 'source',
+      header: 'Execution Source',
+      render: (h) => <SourceBadge source={h.source} />,
+    },
+    {
+      key: 'size',
+      header: 'Input Size',
+      render: (h) => <span className="tabular-nums text-slate-600 dark:text-slate-300">{h.inputChars} chars</span>,
+    },
+    {
+      key: 'duration',
+      header: 'Duration',
+      render: (h) => <span className="tabular-nums text-slate-600 dark:text-slate-300">{(h.durationMs / 1000).toFixed(2)} s</span>,
+    },
+    {
+      key: 'time',
+      header: 'Time',
+      render: (h) => <span className="text-slate-500 dark:text-slate-400">{dateFormat.format(h.createdAt)}</span>,
+    },
+  ];
+
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-slate-900">Settings &amp; Hybrid AI Status</h1>
-        <p className="mt-0.5 text-sm text-slate-500">
-          Inspect your active execution scenario (A / B / C), manage privacy preferences, and monitor offline sync.
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">Settings &amp; Preferences</h1>
+        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Manage your appearance, hybrid AI routing, privacy rules, and offline Firestore sync.
         </p>
       </div>
 
-      {/* Active Scenario + 3 Scenarios Matrix */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-base font-semibold text-slate-900">Active Execution Scenario</h2>
-          <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-800">
-            {online ? <Wifi size={13} className="text-emerald-600" /> : <WifiOff size={13} className="text-amber-600" />}
-            {scenario.badge}
-          </span>
+      {/* Appearance & Theme */}
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Appearance</h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Choose a light, dark, or system-matched workspace theme.
+            </p>
+          </div>
+          <div className="inline-flex rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-1">
+            {themeOptions.map(({ id, label, icon: Icon }) => {
+              const active = themeMode === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => void setTheme(id)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all ${
+                    active
+                      ? 'bg-[var(--bg-surface)] text-slate-900 shadow-xs dark:text-slate-100'
+                      : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+                  }`}
+                >
+                  <Icon size={14} aria-hidden="true" />
+                  {label}
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <p className="mt-2 text-sm text-slate-600">{scenario.description}</p>
+      </Card>
+
+      {/* Active Execution Scenario */}
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">Active Execution Scenario</h2>
+          <Badge
+            tone={online ? 'success' : 'warning'}
+            icon={online ? <Wifi size={12} /> : <WifiOff size={12} />}
+          >
+            {scenario.badge}
+          </Badge>
+        </div>
+        <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{scenario.description}</p>
 
         <div className="mt-4 grid gap-3 md:grid-cols-3">
           {[
@@ -69,7 +143,7 @@ export default function SettingsPage() {
             {
               id: 'B',
               title: 'Scenario B · Hybrid Mode',
-              desc: 'Compatible device with Internet. Simple note tasks stay local; complex multi-note tasks use Cloud AI.',
+              desc: 'Compatible device with Internet. Simple tasks stay local; complex multi-note tasks use Cloud AI.',
             },
             {
               id: 'C',
@@ -81,48 +155,52 @@ export default function SettingsPage() {
             return (
               <div
                 key={s.id}
-                className={`rounded-xl border p-3.5 ${
-                  active ? 'border-blue-500 bg-blue-50/50 ring-1 ring-blue-500/20' : 'border-slate-200 bg-slate-50/60'
+                className={`rounded-xl border p-3.5 transition-colors ${
+                  active
+                    ? 'border-indigo-500/60 bg-indigo-50/60 dark:border-indigo-400/50 dark:bg-indigo-950/40'
+                    : 'border-[var(--border-default)] bg-[var(--bg-subtle)]'
                 }`}
               >
-                <p className="text-xs font-semibold text-slate-900">
-                  {s.title} {active && <span className="ml-1 text-blue-700">(Active)</span>}
+                <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                  {s.title} {active && <span className="ml-1 text-indigo-600 dark:text-indigo-400">(Active)</span>}
                 </p>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600">{s.desc}</p>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">{s.desc}</p>
               </div>
             );
           })}
         </div>
-      </section>
+      </Card>
 
       <div className="grid gap-6 lg:grid-cols-2">
-        {/* AI Routing & Privacy Preferences */}
-        <section className="space-y-4 rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-            <Shield size={17} className="text-blue-600" aria-hidden="true" />
+        {/* AI Routing & Privacy */}
+        <Card className="space-y-4">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
+            <Shield size={17} className="text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
             AI Routing &amp; Privacy
           </h2>
 
-          <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border border-slate-200 p-3.5">
+          <label className="flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-[var(--border-default)] p-3.5 transition-colors hover:bg-[var(--bg-subtle)]">
             <span>
-              <span className="block text-sm font-medium text-slate-900">Privacy First (Local Only)</span>
-              <span className="mt-0.5 block text-xs text-slate-500">
-                Never send note text to Google Cloud. Requires local Gemini Nano to be ready.
+              <span className="block text-sm font-medium text-slate-900 dark:text-slate-100">Privacy First (Local Only)</span>
+              <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
+                Never send content to Google Cloud. Requires local Gemini Nano to be ready.
               </span>
             </span>
             <input
               type="checkbox"
               checked={settings.privacyFirst}
               onChange={(e) => void updateSettings({ privacyFirst: e.target.checked })}
-              className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600"
+              className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
             />
           </label>
 
-          <label className="flex cursor-pointer items-start justify-between gap-4 rounded-lg border border-slate-200 p-3.5">
+          <label className="flex cursor-pointer items-start justify-between gap-4 rounded-xl border border-[var(--border-default)] p-3.5 transition-colors hover:bg-[var(--bg-subtle)]">
             <span>
-              <span className="block text-sm font-medium text-slate-900">Allow Cloud Fallback (Firebase AI Logic)</span>
-              <span className="mt-0.5 block text-xs text-slate-500">
-                Automatically route unsupported, long, or multi-note requests to Firebase AI Logic when online.
+              <span className="block text-sm font-medium text-slate-900 dark:text-slate-100">
+                Allow Cloud Fallback (Firebase AI Logic)
+              </span>
+              <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">
+                Automatically route unsupported, long, or multi-document requests to Firebase AI Logic when online.
               </span>
             </span>
             <input
@@ -130,11 +208,11 @@ export default function SettingsPage() {
               checked={settings.cloudFallback}
               disabled={settings.privacyFirst}
               onChange={(e) => void updateSettings({ cloudFallback: e.target.checked })}
-              className="mt-1 h-4 w-4 rounded border-slate-300 text-blue-600 disabled:opacity-50"
+              className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500 disabled:opacity-50"
             />
           </label>
 
-          <div className="flex items-center justify-between pt-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <Button
               size="sm"
               onClick={() => {
@@ -144,27 +222,26 @@ export default function SettingsPage() {
             >
               Reset local AI retry limit
             </Button>
-            {notice && <span className="text-xs text-emerald-700">{notice}</span>}
+            {notice && <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">{notice}</span>}
           </div>
-        </section>
+        </Card>
 
-        {/* Local AI Preparation */}
         <LocalAIPanel />
       </div>
 
       {/* Sync & Offline Storage */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+      <Card>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-              <Cloud size={17} className="text-blue-600" aria-hidden="true" />
+            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
+              <Cloud size={17} className="text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
               Offline Storage &amp; Firestore Sync
             </h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               Account: {user?.email ?? 'Signed out'} · Pending queue: {pendingCount} items ·{' '}
               {sync.lastSyncAt ? `Last synced ${dateFormat.format(sync.lastSyncAt)}` : 'Not synced yet'}
             </p>
-            {sync.lastError && <p className="mt-1 text-xs text-red-600">{sync.lastError}</p>}
+            {sync.lastError && <p className="mt-1 text-xs text-red-600 dark:text-red-400">{sync.lastError}</p>}
           </div>
           <Button
             icon={<RefreshCw size={14} className={sync.syncing ? 'animate-spin' : ''} />}
@@ -174,62 +251,24 @@ export default function SettingsPage() {
             {sync.syncing ? 'Syncing…' : 'Sync now'}
           </Button>
         </div>
-      </section>
+      </Card>
 
       {/* AI Usage Analytics */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
-          <Cpu size={17} className="text-emerald-600" aria-hidden="true" />
+      <Card className="space-y-4">
+        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900 dark:text-slate-100">
+          <Cpu size={17} className="text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
           AI Execution History &amp; Analytics
         </h2>
-        <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <div className="rounded-lg bg-slate-50 p-3">
-            <p className="text-xs text-slate-500">Total Requests</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{analytics.total}</p>
-          </div>
-          <div className="rounded-lg bg-emerald-50 p-3">
-            <p className="text-xs text-emerald-700">On-Device</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums text-emerald-800">{analytics.onDevice}</p>
-          </div>
-          <div className="rounded-lg bg-blue-50 p-3">
-            <p className="text-xs text-blue-700">Cloud (Firebase AI)</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums text-blue-800">{analytics.inCloud}</p>
-          </div>
-          <div className="rounded-lg bg-slate-50 p-3">
-            <p className="text-xs text-slate-500">Avg Latency</p>
-            <p className="mt-1 text-xl font-semibold tabular-nums text-slate-900">{(analytics.avgMs / 1000).toFixed(2)} s</p>
-          </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <StatCard label="Total Requests" value={analytics.total} tone="slate" icon={<Cpu size={16} />} />
+          <StatCard label="On-Device" value={analytics.onDevice} tone="emerald" icon={<Cpu size={16} />} />
+          <StatCard label="Cloud (Firebase AI)" value={analytics.inCloud} tone="indigo" icon={<Cloud size={16} />} />
+          <StatCard label="Avg Latency" value={`${(analytics.avgMs / 1000).toFixed(2)} s`} tone="violet" icon={<RefreshCw size={16} />} />
         </div>
 
-        {history.length > 0 && (
-          <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 text-slate-500">
-                  <th className="py-2 pr-3 font-medium">Task</th>
-                  <th className="py-2 pr-3 font-medium">Execution Source</th>
-                  <th className="py-2 pr-3 font-medium">Input Size</th>
-                  <th className="py-2 pr-3 font-medium">Duration</th>
-                  <th className="py-2 font-medium">Time</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {history.slice(0, 12).map((h) => (
-                  <tr key={h.id}>
-                    <td className="py-2 pr-3 font-medium text-slate-800">{h.taskType}</td>
-                    <td className="py-2 pr-3">
-                      <SourceBadge source={h.source} />
-                    </td>
-                    <td className="py-2 pr-3 tabular-nums text-slate-600">{h.inputChars} chars</td>
-                    <td className="py-2 pr-3 tabular-nums text-slate-600">{(h.durationMs / 1000).toFixed(2)} s</td>
-                    <td className="py-2 text-slate-500">{dateFormat.format(h.createdAt)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+        <DataTable columns={columns} rows={history.slice(0, 12)} rowKey={(h) => h.id} emptyText="No AI requests recorded yet." />
+      </Card>
     </div>
   );
 }

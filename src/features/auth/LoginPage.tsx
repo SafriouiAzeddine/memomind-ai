@@ -21,7 +21,7 @@ export default function LoginPage() {
     setInfo('');
     setBusy(true);
     try {
-      await signIn(email, password); // the router redirects once Firebase reports the user
+      await signIn(email, password);
     } catch (err) {
       setError(authErrorMessage(err));
     } finally {
@@ -45,7 +45,7 @@ export default function LoginPage() {
   };
 
   return (
-    <AuthShell title="Sign in" subtitle="Welcome back. Your notes are waiting.">
+    <AuthShell title="Sign in" subtitle="Welcome back. Your courses and notes are waiting.">
       <form onSubmit={submit} className="space-y-4">
         <Input label="Email" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
         <Input
@@ -57,28 +57,28 @@ export default function LoginPage() {
           onChange={(e) => setPassword(e.target.value)}
         />
         {!online && (
-          <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+          <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-950/50 dark:text-amber-300">
             You are offline. Signing in needs Internet the first time. If you signed in before on this device, just open the app: your notes are available.
           </p>
         )}
         {error && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">
             {error}
           </p>
         )}
         {info && (
-          <p role="status" className="text-sm text-emerald-700">
+          <p role="status" className="text-xs font-medium text-emerald-700 dark:text-emerald-400">
             {info}
           </p>
         )}
-        <Button type="submit" variant="primary" className="w-full" disabled={busy || !online}>
+        <Button type="submit" variant="primary" className="w-full" loading={busy} disabled={!online}>
           {busy ? 'Signing in…' : 'Sign in'}
         </Button>
-        <div className="flex items-center justify-between text-sm">
-          <button type="button" onClick={reset} className="text-blue-700 hover:underline">
+        <div className="flex items-center justify-between text-xs">
+          <button type="button" onClick={reset} className="font-medium text-indigo-600 hover:underline dark:text-indigo-400">
             Forgot password
           </button>
-          <Link to="/register" className="text-blue-700 hover:underline">
+          <Link to="/register" className="font-medium text-indigo-600 hover:underline dark:text-indigo-400">
             Create an account
           </Link>
         </div>

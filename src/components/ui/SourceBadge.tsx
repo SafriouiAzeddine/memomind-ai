@@ -1,5 +1,6 @@
 import { Cloud, Cpu, Database, HelpCircle } from 'lucide-react';
 import type { RecordedSource } from '../../types/ai';
+import { Badge } from './Badge';
 
 interface SourceBadgeProps {
   source: RecordedSource | 'LOCAL_INDEX';
@@ -8,32 +9,28 @@ interface SourceBadgeProps {
 export function SourceBadge({ source }: SourceBadgeProps) {
   if (source === 'ON_DEVICE') {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-700">
-        <Cpu size={13} aria-hidden="true" />
-        Ran on your device (Gemini Nano)
-      </span>
+      <Badge tone="success" icon={<Cpu size={12} aria-hidden="true" />}>
+        On-device AI (Gemini Nano)
+      </Badge>
     );
   }
   if (source === 'IN_CLOUD') {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-700">
-        <Cloud size={13} aria-hidden="true" />
-        Ran in the cloud (Firebase AI Logic)
-      </span>
+      <Badge tone="primary" icon={<Cloud size={12} aria-hidden="true" />}>
+        Cloud AI (Firebase AI Logic)
+      </Badge>
     );
   }
   if (source === 'LOCAL_INDEX') {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
-        <Database size={13} aria-hidden="true" />
+      <Badge tone="warning" icon={<Database size={12} aria-hidden="true" />}>
         Offline smart index
-      </span>
+      </Badge>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600">
-      <HelpCircle size={13} aria-hidden="true" />
+    <Badge tone="neutral" icon={<HelpCircle size={12} aria-hidden="true" />}>
       Source not reported
-    </span>
+    </Badge>
   );
 }

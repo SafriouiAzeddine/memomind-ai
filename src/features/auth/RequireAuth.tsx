@@ -4,8 +4,8 @@ import { useAuth } from './authContext';
 
 function Splash() {
   return (
-    <div className="flex h-full items-center justify-center text-slate-500" role="status">
-      <Loader2 className="animate-spin" size={20} aria-label="Loading" />
+    <div className="flex h-full items-center justify-center bg-[var(--bg-app)] text-slate-500 dark:text-slate-400" role="status">
+      <Loader2 className="animate-spin text-indigo-600 dark:text-indigo-400" size={22} aria-label="Loading" />
     </div>
   );
 }

@@ -21,8 +21,9 @@ import {
 } from 'lucide-react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Button } from '../../components/ui/Button';
-import { Input, Textarea } from '../../components/ui/Input';
-import { Modal } from '../../components/ui/Modal';
+import { Card } from '../../components/ui/Card';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { Input, Select, Textarea } from '../../components/ui/Input';
 import { SourceBadge } from '../../components/ui/SourceBadge';
 import { useLocalAIState } from '../../hooks/useLocalAI';
 import { useOnlineStatus } from '../../hooks/useOnlineStatus';
@@ -68,7 +69,6 @@ const LANGUAGES = [
 
 const REWRITE_STYLES = ['clear and well-structured', 'concise', 'professional', 'friendly'];
 
-/** Route wrapper: keeps a stable key when a new note transitions into its created ID during auto-save. */
 export default function NoteEditor() {
   const { id } = useParams();
   const { notes, loading } = useNotes();
@@ -79,23 +79,17 @@ export default function NoteEditor() {
 
   if (id && !existing) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-14 text-center">
-        <h1 className="text-base font-semibold text-slate-900">This note no longer exists</h1>
-        <Link to="/notes" className="mt-3 inline-block text-sm font-medium text-blue-700 hover:underline">
+      <Card className="py-14 text-center">
+        <h1 className="text-base font-semibold text-slate-900 dark:text-slate-100">This note no longer exists</h1>
+        <Link to="/notes" className="mt-3 inline-block text-sm font-medium text-indigo-600 hover:underline dark:text-indigo-400">
           Back to all notes
         </Link>
-      </div>
+      </Card>
     );
   }
 
   const stableKey = id && id === createdId ? 'new' : id ?? 'new';
-  return (
-    <EditorForm
-      key={stableKey}
-      note={existing}
-      onCreated={setCreatedId}
-    />
-  );
+  return <EditorForm key={stableKey} note={existing} onCreated={setCreatedId} />;
 }
 
 function serializeFields(fields: { title: string; content: string; folder: string; category: string; tags: string[]; isFavorite: boolean }) {
@@ -229,7 +223,6 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
     [tagInput, tags, title, content, folder, category, isFavorite, noteId, user, onCreated, navigate],
   );
 
-  // Debounced Auto-Save (900ms after edits settle)
   useEffect(() => {
     const serialized = serializeFields(currentFields);
     if (serialized === lastSavedRef.current) return;
@@ -398,10 +391,10 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
   const aiHint =
     ai.status === 'available'
       ? online
-        ? 'Hybrid mode (Scenario B): runs on-device via Gemini Nano first; falls back to cloud when needed.'
-        : 'Offline local mode (Scenario A): runs completely on-device via Gemini Nano.'
+        ? 'Hybrid mode: runs on-device via Gemini Nano first; falls back to cloud when needed.'
+        : 'Offline local mode: runs completely on-device via Gemini Nano.'
       : online
-        ? 'Cloud fallback mode (Scenario C): runs via Firebase AI Logic in the cloud.'
+        ? 'Cloud fallback mode: runs via Firebase AI Logic in the cloud.'
         : 'Offline without local AI: notes auto-save locally; AI resumes when online or local AI is prepared.';
 
   const timeFormatter = useMemo(() => new Intl.DateTimeFormat(undefined, { timeStyle: 'short' }), []);
@@ -409,31 +402,29 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
   return (
     <div className="mx-auto max-w-4xl">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Link to="/notes" className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900">
+        <Link to="/notes" className="inline-flex items-center gap-1.5 text-sm text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100">
           <ArrowLeft size={15} aria-hidden="true" />
           All notes
         </Link>
-        <div className="flex items-center gap-3 text-xs text-slate-500" role="status">
+        <div className="flex items-center gap-3 text-xs text-slate-500 dark:text-slate-400" role="status">
           {saveState === 'saving' && (
-            <span className="inline-flex items-center gap-1 text-blue-600">
+            <span className="inline-flex items-center gap-1 text-indigo-600 dark:text-indigo-400">
               <Loader2 size={12} className="animate-spin" aria-hidden="true" />
               Auto-saving…
             </span>
           )}
           {saveState === 'saved' && (
-            <span className="inline-flex items-center gap-1 text-emerald-700">
+            <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400">
               <Check size={12} aria-hidden="true" />
               {online ? 'Auto-saved' : 'Saved offline'}
             </span>
           )}
-          {saveState === 'idle' && lastSavedAt && (
-            <span>Last saved at {timeFormatter.format(lastSavedAt)}</span>
-          )}
+          {saveState === 'idle' && lastSavedAt && <span>Last saved at {timeFormatter.format(lastSavedAt)}</span>}
           {conflictVersions.length > 0 && (
             <button
               type="button"
               onClick={() => setShowVersions((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 font-medium text-amber-800 hover:bg-amber-100"
+              className="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-1 font-medium text-amber-800 hover:bg-amber-100 dark:bg-amber-950/60 dark:text-amber-300"
             >
               <History size={12} aria-hidden="true" />
               {conflictVersions.length} conflict {conflictVersions.length === 1 ? 'copy' : 'copies'}
@@ -442,21 +433,23 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
         </div>
       </div>
 
-      <h1 className="mt-3 text-xl font-semibold tracking-tight text-slate-900">{noteId ? 'Edit note' : 'New note'}</h1>
+      <h1 className="mt-3 text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">
+        {noteId ? 'Edit note' : 'New note'}
+      </h1>
 
       {showVersions && conflictVersions.length > 0 && (
-        <section className="mt-4 rounded-xl border border-amber-200 bg-amber-50/70 p-4">
+        <Card className="mt-4 border-amber-200 bg-amber-50/60 dark:border-amber-500/30 dark:bg-amber-950/20">
           <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-amber-900">Conflict History (Archived Copies)</h2>
+            <h2 className="text-sm font-semibold text-amber-900 dark:text-amber-300">Conflict History (Archived Copies)</h2>
             <Button variant="ghost" size="sm" onClick={() => setShowVersions(false)}>
               Close
             </Button>
           </div>
           <div className="mt-3 space-y-2">
             {conflictVersions.map((v) => (
-              <div key={v.id} className="rounded-lg border border-amber-200 bg-white p-3 text-xs">
+              <div key={v.id} className="rounded-lg border border-amber-200 bg-[var(--bg-surface)] p-3 text-xs dark:border-amber-500/30">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium text-slate-900">
+                  <span className="font-medium text-slate-900 dark:text-slate-100">
                     {v.title || 'Untitled'} ({v.reason === 'conflict-lost-local' ? 'Local copy' : 'Remote copy'})
                   </span>
                   <Button
@@ -474,27 +467,27 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
                     Restore into editor
                   </Button>
                 </div>
-                <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-slate-600">{v.content}</p>
+                <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-slate-600 dark:text-slate-400">{v.content}</p>
               </div>
             ))}
           </div>
-        </section>
+        </Card>
       )}
 
-      <div className="mt-4 space-y-5 rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
+      <Card className="mt-4 space-y-5" padding="lg">
         <Input label="Title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Give your note a title" />
 
-        <Textarea label="Content" value={content} onChange={(e) => setContent(e.target.value)} rows={13} placeholder="Start writing… Changes auto-save locally and sync when online." />
+        <Textarea
+          label="Content"
+          value={content}
+          onChange={(e) => setContent(e.target.value)}
+          rows={13}
+          placeholder="Start writing… Changes auto-save locally and sync when online."
+        />
 
         <div className="grid gap-4 sm:grid-cols-3">
           <div>
-            <Input
-              label="Folder"
-              list="folder-options"
-              value={folder}
-              onChange={(e) => setFolder(e.target.value)}
-              placeholder="e.g. Work / Project A"
-            />
+            <Input label="Folder" list="folder-options" value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="e.g. Biology 101" />
             <datalist id="folder-options">
               {folders.map((f) => (
                 <option key={f} value={f} />
@@ -503,13 +496,7 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
           </div>
 
           <div>
-            <Input
-              label="Category"
-              list="category-options"
-              value={category}
-              onChange={(e) => setCategory(e.target.value)}
-              placeholder="e.g. Studies"
-            />
+            <Input label="Category" list="category-options" value={category} onChange={(e) => setCategory(e.target.value)} placeholder="e.g. Lecture Notes" />
             <datalist id="category-options">
               {categories.map((c) => (
                 <option key={c} value={c} />
@@ -518,18 +505,18 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
           </div>
 
           <div>
-            <label htmlFor="tag-input" className="mb-1.5 block text-sm font-medium text-slate-700">
+            <label htmlFor="tag-input" className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
               Tags
             </label>
-            <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2 py-1.5 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+            <div className="flex min-h-9 flex-wrap items-center gap-1.5 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1.5 focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-500/20">
               {tags.map((t) => (
-                <span key={t} className="inline-flex items-center gap-1 rounded-md bg-slate-100 py-0.5 pl-2 pr-1 text-xs text-slate-700">
+                <span key={t} className="inline-flex items-center gap-1 rounded-md bg-[var(--bg-subtle)] py-0.5 pl-2 pr-1 text-xs text-slate-700 dark:text-slate-200">
                   #{t}
                   <button
                     type="button"
                     onClick={() => setTags(tags.filter((x) => x !== t))}
                     aria-label={`Remove tag ${t}`}
-                    className="rounded p-0.5 text-slate-500 hover:bg-slate-200"
+                    className="rounded p-0.5 text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700"
                   >
                     <X size={12} />
                   </button>
@@ -542,20 +529,20 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
                 onKeyDown={onTagKey}
                 onBlur={() => tagInput.trim() && addTag(tagInput)}
                 placeholder={tags.length ? '' : 'Type a tag, press Enter'}
-                className="min-w-20 flex-1 bg-transparent text-sm placeholder:text-slate-400 focus:outline-none"
+                className="min-w-20 flex-1 bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100"
               />
             </div>
           </div>
         </div>
 
-        {/* Module 2 — On-device AI Assistant Toolbar */}
-        <section aria-label="On-device AI Assistant" className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+        {/* AI Assistant Toolbar */}
+        <section aria-label="On-device AI Assistant" className="rounded-xl border border-[var(--border-default)] bg-[var(--bg-subtle)] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-              <Sparkles size={15} className="text-blue-600" aria-hidden="true" />
+            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+              <Sparkles size={15} className="text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
               AI Note Assistant
             </h2>
-            <span className="text-xs text-slate-500">{aiHint}</span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">{aiHint}</span>
           </div>
 
           <div className="mt-3 flex flex-wrap gap-2">
@@ -578,36 +565,26 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
 
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <div className="flex items-center gap-2">
-              <select
-                aria-label="Rewrite style"
-                value={rewriteStyle}
-                onChange={(e) => setRewriteStyle(e.target.value)}
-                className="h-8 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none"
-              >
+              <Select aria-label="Rewrite style" value={rewriteStyle} onChange={(e) => setRewriteStyle(e.target.value)} className="h-8 text-xs">
                 {REWRITE_STYLES.map((s) => (
                   <option key={s} value={s}>
                     Style: {s}
                   </option>
                 ))}
-              </select>
+              </Select>
               <Button size="sm" disabled={activeAIAction !== null} onClick={() => void runAI('rewrite')} icon={<PenLine size={14} />}>
                 Smart Rewrite
               </Button>
             </div>
 
             <div className="flex items-center gap-2">
-              <select
-                aria-label="Target translation language"
-                value={targetLanguage}
-                onChange={(e) => setTargetLanguage(e.target.value)}
-                className="h-8 flex-1 rounded-lg border border-slate-200 bg-white px-2.5 text-xs text-slate-700 focus:border-blue-500 focus:outline-none"
-              >
+              <Select aria-label="Target translation language" value={targetLanguage} onChange={(e) => setTargetLanguage(e.target.value)} className="h-8 text-xs">
                 {LANGUAGES.map((l) => (
                   <option key={l.code} value={l.code}>
                     {l.label}
                   </option>
                 ))}
-              </select>
+              </Select>
               <Button size="sm" disabled={activeAIAction !== null} onClick={() => void runAI('translate')} icon={<Languages size={14} />}>
                 Translate
               </Button>
@@ -615,42 +592,42 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
           </div>
 
           {activeAIAction && (
-            <p role="status" className="mt-3 flex items-center gap-2 text-sm text-slate-600">
-              <Loader2 size={15} className="animate-spin text-blue-600" aria-hidden="true" />
+            <p role="status" className="mt-3 flex items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
+              <Loader2 size={15} className="animate-spin text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
               Running {activeAIAction}…
             </p>
           )}
         </section>
 
         {error && (
-          <p role="alert" className="text-sm text-red-600">
+          <p role="alert" className="text-sm text-red-600 dark:text-red-400">
             {error}
           </p>
         )}
         {aiError && (
-          <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-500/30 dark:bg-red-950/50 dark:text-red-300">
             {aiError}
           </p>
         )}
         {notice && (
-          <p role="status" className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          <p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-950/50 dark:text-emerald-300">
             {notice}
           </p>
         )}
 
         {aiOutput && (
-          <section aria-label={aiOutput.title} className="rounded-xl border border-blue-200 bg-blue-50/40 p-4">
+          <section aria-label={aiOutput.title} className="rounded-xl border border-indigo-200 bg-indigo-50/40 p-4 dark:border-indigo-500/30 dark:bg-indigo-950/20">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-semibold text-slate-900">{aiOutput.title}</h2>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">{aiOutput.title}</h2>
               <SourceBadge source={aiOutput.source} />
             </div>
 
             {aiOutput.kind === 'text' && (
-              <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-slate-800">{aiOutput.text}</p>
+              <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-slate-800 dark:text-slate-200">{aiOutput.text}</p>
             )}
 
             {aiOutput.kind === 'points' && (
-              <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-800">
+              <ul className="mt-3 list-disc space-y-1 pl-5 text-sm text-slate-800 dark:text-slate-200">
                 {aiOutput.points.map((pt, idx) => (
                   <li key={idx}>{pt}</li>
                 ))}
@@ -660,10 +637,10 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
             {aiOutput.kind === 'tasks' && (
               <div className="mt-3 space-y-2">
                 {aiOutput.drafts.length === 0 ? (
-                  <p className="text-sm text-slate-500">No actionable tasks detected in this note.</p>
+                  <p className="text-sm text-slate-500 dark:text-slate-400">No actionable tasks detected in this note.</p>
                 ) : (
                   aiOutput.drafts.map((draft, idx) => (
-                    <div key={idx} className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white p-2.5">
+                    <div key={idx} className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-2.5">
                       <input
                         type="checkbox"
                         checked={draft.selected}
@@ -671,42 +648,33 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
                         onChange={(e) =>
                           setAiOutput((prev) =>
                             prev && prev.kind === 'tasks'
-                              ? {
-                                  ...prev,
-                                  drafts: prev.drafts.map((d, i) => (i === idx ? { ...d, selected: e.target.checked } : d)),
-                                }
+                              ? { ...prev, drafts: prev.drafts.map((d, i) => (i === idx ? { ...d, selected: e.target.checked } : d)) }
                               : prev,
                           )
                         }
-                        className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                        className="h-4 w-4 rounded border-slate-300 text-indigo-600"
                       />
                       <input
                         value={draft.title}
                         onChange={(e) =>
                           setAiOutput((prev) =>
                             prev && prev.kind === 'tasks'
-                              ? {
-                                  ...prev,
-                                  drafts: prev.drafts.map((d, i) => (i === idx ? { ...d, title: e.target.value } : d)),
-                                }
+                              ? { ...prev, drafts: prev.drafts.map((d, i) => (i === idx ? { ...d, title: e.target.value } : d)) }
                               : prev,
                           )
                         }
-                        className="min-w-44 flex-1 rounded border border-slate-200 px-2 py-1 text-sm text-slate-800"
+                        className="min-w-44 flex-1 rounded border border-[var(--border-default)] bg-transparent px-2 py-1 text-sm text-slate-800 dark:text-slate-200"
                       />
                       <select
                         value={draft.priority}
                         onChange={(e) =>
                           setAiOutput((prev) =>
                             prev && prev.kind === 'tasks'
-                              ? {
-                                  ...prev,
-                                  drafts: prev.drafts.map((d, i) => (i === idx ? { ...d, priority: e.target.value as TaskPriority } : d)),
-                                }
+                              ? { ...prev, drafts: prev.drafts.map((d, i) => (i === idx ? { ...d, priority: e.target.value as TaskPriority } : d)) }
                               : prev,
                           )
                         }
-                        className="rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700"
+                        className="rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-xs text-slate-700 dark:text-slate-200"
                       >
                         <option value="low">Low</option>
                         <option value="medium">Medium</option>
@@ -718,14 +686,11 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
                         onChange={(e) =>
                           setAiOutput((prev) =>
                             prev && prev.kind === 'tasks'
-                              ? {
-                                  ...prev,
-                                  drafts: prev.drafts.map((d, i) => (i === idx ? { ...d, dueDate: e.target.value } : d)),
-                                }
+                              ? { ...prev, drafts: prev.drafts.map((d, i) => (i === idx ? { ...d, dueDate: e.target.value } : d)) }
                               : prev,
                           )
                         }
-                        className="rounded border border-slate-200 px-2 py-1 text-xs text-slate-700"
+                        className="rounded border border-[var(--border-default)] bg-[var(--bg-surface)] px-2 py-1 text-xs text-slate-700 dark:text-slate-200"
                       />
                     </div>
                   ))
@@ -733,11 +698,11 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
               </div>
             )}
 
-            <p className="mt-2 text-xs text-slate-500">Took {(aiOutput.durationMs / 1000).toFixed(2)} s.</p>
+            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">Took {(aiOutput.durationMs / 1000).toFixed(2)} s.</p>
 
             <div className="mt-3 flex flex-wrap gap-2">
               {aiOutput.kind === 'tasks' && aiOutput.drafts.length > 0 && (
-                <Button variant="primary" size="sm" disabled={savingTasks} onClick={() => void saveSelectedTasks()}>
+                <Button variant="primary" size="sm" loading={savingTasks} onClick={() => void saveSelectedTasks()}>
                   {savingTasks ? 'Saving…' : 'Save selected to Tasks'}
                 </Button>
               )}
@@ -759,7 +724,7 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
           </section>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4">
           <Button
             aria-pressed={isFavorite}
             onClick={() => setIsFavorite((v) => !v)}
@@ -779,29 +744,20 @@ function EditorForm({ note, onCreated }: { note?: Note; onCreated: (newId: strin
             </Button>
           </div>
         </div>
-      </div>
+      </Card>
 
-      <Modal
+      <ConfirmDialog
         open={confirmDelete}
         title="Delete this note?"
+        description={`“${title || 'Untitled'}” will be removed. This cannot be undone.`}
+        confirmLabel="Delete note"
+        cancelLabel="Keep note"
         onClose={() => setConfirmDelete(false)}
-        footer={
-          <>
-            <Button onClick={() => setConfirmDelete(false)}>Keep note</Button>
-            <Button
-              variant="destructive"
-              onClick={async () => {
-                if (noteId) await removeNote(noteId);
-                navigate('/notes', { replace: true });
-              }}
-            >
-              Delete note
-            </Button>
-          </>
-        }
-      >
-        “{title || 'Untitled'}” will be removed. This cannot be undone.
-      </Modal>
+        onConfirm={async () => {
+          if (noteId) await removeNote(noteId);
+          navigate('/notes', { replace: true });
+        }}
+      />
     </div>
   );
 }
