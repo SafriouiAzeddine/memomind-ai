@@ -14,6 +14,10 @@ const NoteEditor = lazy(() => import('../features/notes/NoteEditor'));
 const TasksPage = lazy(() => import('../features/tasks/TasksPage'));
 const AIAssistantPage = lazy(() => import('../features/ai/AIAssistantPage'));
 const SettingsPage = lazy(() => import('../features/settings/SettingsPage'));
+const CoursesPage = lazy(() => import('../features/courses/CoursesPage'));
+const CourseDetailPage = lazy(() => import('../features/courses/CourseDetailPage'));
+const DocumentsPage = lazy(() => import('../features/documents/DocumentsPage'));
+const DocumentWorkspacePage = lazy(() => import('../features/documents/DocumentWorkspacePage'));
 const ModuleScaffoldPage = lazy(() => import('../features/learning/ModuleScaffoldPage'));
 
 function PageFallback() {
@@ -43,8 +47,10 @@ export default function App() {
               <Route element={<RequireAuth />}>
                 <Route element={<MainLayout />}>
                   <Route index element={<DashboardPage />} />
-                  <Route path="courses" element={<ModuleScaffoldPage moduleId="courses" />} />
-                  <Route path="documents" element={<ModuleScaffoldPage moduleId="documents" />} />
+                  <Route path="courses" element={<CoursesPage />} />
+                  <Route path="courses/:courseId" element={<CourseDetailPage />} />
+                  <Route path="documents" element={<DocumentsPage />} />
+                  <Route path="documents/:documentId" element={<DocumentWorkspacePage />} />
                   <Route path="summaries" element={<ModuleScaffoldPage moduleId="summaries" />} />
                   <Route path="quizzes" element={<ModuleScaffoldPage moduleId="quizzes" />} />
                   <Route path="flashcards" element={<ModuleScaffoldPage moduleId="flashcards" />} />

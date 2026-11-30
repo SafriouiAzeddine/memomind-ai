@@ -1,5 +1,19 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { DEFAULT_AI_SETTINGS, type AISettings } from '../../types/ai';
+import type {
+  ChatConversation,
+  ChatMessage,
+  Course,
+  CourseDocument,
+  CourseSummary,
+  DocumentChunk,
+  Flashcard,
+  FlashcardReview,
+  Quiz,
+  QuizAttempt,
+  StudyPlan,
+  StudySession,
+} from '../../types/learning';
 import type { AIHistoryRecord } from '../../types/models';
 
 export type SyncStatus = 'pending' | 'synced' | 'error';
@@ -94,6 +108,21 @@ export class MemoMindDatabase extends Dexie {
   syncMeta!: EntityTable<{ key: string; value: number | null }, 'key'>;
   settings!: EntityTable<{ key: string; value: unknown }, 'key'>;
 
+  // Learning platform tables (v2)
+  courses!: EntityTable<Course, 'id'>;
+  documents!: EntityTable<CourseDocument, 'id'>;
+  documentChunks!: EntityTable<DocumentChunk, 'id'>;
+  summaries!: EntityTable<CourseSummary, 'id'>;
+  quizzes!: EntityTable<Quiz, 'id'>;
+  quizAttempts!: EntityTable<QuizAttempt, 'id'>;
+  flashcards!: EntityTable<Flashcard, 'id'>;
+  flashcardReviews!: EntityTable<FlashcardReview, 'id'>;
+  studyPlans!: EntityTable<StudyPlan, 'id'>;
+  studySessions!: EntityTable<StudySession, 'id'>;
+  chatConversations!: EntityTable<ChatConversation, 'id'>;
+  chatMessages!: EntityTable<ChatMessage, 'id'>;
+  documentBlobs!: EntityTable<{ documentId: string; userId: string; blob: Blob }, 'documentId'>;
+
   constructor(name = 'MemoMindDB') {
     super(name);
     this.version(1).stores({
@@ -104,6 +133,32 @@ export class MemoMindDatabase extends Dexie {
       noteVersions: 'id, userId, noteId, savedAt',
       syncMeta: 'key',
       settings: 'key',
+    });
+
+    this.version(2).stores({
+      notes: 'id, userId, updatedAt, syncStatus',
+      tasks: 'id, userId, noteId, status, updatedAt, syncStatus',
+      syncQueue: '++seq, &key, userId, enqueuedAt',
+      aiHistory: 'id, userId, createdAt, source, syncStatus',
+      noteVersions: 'id, userId, noteId, savedAt',
+      syncMeta: 'key',
+      settings: 'key',
+      courses: 'id, userId, updatedAt, lastOpenedAt, syncStatus',
+      documents: 'id, userId, courseId, updatedAt, lastOpenedAt, syncStatus',
+      documentChunks: 'id, userId, courseId, documentId, pageNumber',
+      summaries: 'id, userId, courseId, documentId, updatedAt, syncStatus',
+      quizzes: 'id, userId, courseId, updatedAt, syncStatus',
+      quizAttempts: 'id, userId, quizId, courseId, completedAt, syncStatus',
+      flashcards: 'id, userId, courseId, documentId, nextReviewAt, status, syncStatus',
+      flashcardReviews: 'id, userId, flashcardId, reviewedAt',
+      studyPlans: 'id, userId, courseId, updatedAt, syncStatus',
+      studySessions: 'id, userId, planId, courseId, scheduledDate, status, syncStatus',
+      chatConversations: 'id, userId, courseId, updatedAt',
+      chatMessages: 'id, userId, conversationId, createdAt',
+    });
+
+    this.version(3).stores({
+      documentBlobs: 'documentId, userId',
     });
   }
 }
