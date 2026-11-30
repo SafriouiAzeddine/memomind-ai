@@ -21,6 +21,25 @@ service cloud.firestore {
         && request.resource.data.version is int;
     }
 
+    match /users/{userId}/courses/{courseId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && request.resource.data.title is string && request.resource.data.title.size() <= 200
+        && request.resource.data.description is string && request.resource.data.description.size() <= 2000
+        && request.resource.data.progress is number
+        && request.resource.data.version is int;
+    }
+
+    // Document metadata + bounded text preview only (large binaries & chunks remain local-first in IndexedDB).
+    match /users/{userId}/documents/{docId} {
+      allow read, delete: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && request.resource.data.title is string && request.resource.data.title.size() <= 200
+        && request.resource.data.fileName is string && request.resource.data.fileName.size() <= 255
+        && request.resource.data.textPreview is string && request.resource.data.textPreview.size() <= 20000
+        && request.resource.data.version is int;
+    }
+
     // AI history holds metadata only (source, duration, length), never note content.
     match /users/{userId}/ai_history/{historyId} {
       allow read, create: if isOwner(userId);

@@ -7,6 +7,7 @@ import type {
   CourseDocument,
   CourseSummary,
   DocumentChunk,
+  DocumentFile,
   Flashcard,
   FlashcardReview,
   Quiz,
@@ -17,7 +18,7 @@ import type {
 import type { AIHistoryRecord } from '../../types/models';
 
 export type SyncStatus = 'pending' | 'synced' | 'error';
-export type SyncEntity = 'note' | 'task';
+export type SyncEntity = 'note' | 'task' | 'course' | 'document';
 
 export interface LocalNote {
   id: string;
@@ -108,10 +109,11 @@ export class MemoMindDatabase extends Dexie {
   syncMeta!: EntityTable<{ key: string; value: number | null }, 'key'>;
   settings!: EntityTable<{ key: string; value: unknown }, 'key'>;
 
-  // Learning platform tables (v2)
+  // Learning platform tables (v2 & v3)
   courses!: EntityTable<Course, 'id'>;
   documents!: EntityTable<CourseDocument, 'id'>;
   documentChunks!: EntityTable<DocumentChunk, 'id'>;
+  documentFiles!: EntityTable<DocumentFile, 'id'>;
   summaries!: EntityTable<CourseSummary, 'id'>;
   quizzes!: EntityTable<Quiz, 'id'>;
   quizAttempts!: EntityTable<QuizAttempt, 'id'>;
@@ -121,7 +123,6 @@ export class MemoMindDatabase extends Dexie {
   studySessions!: EntityTable<StudySession, 'id'>;
   chatConversations!: EntityTable<ChatConversation, 'id'>;
   chatMessages!: EntityTable<ChatMessage, 'id'>;
-  documentBlobs!: EntityTable<{ documentId: string; userId: string; blob: Blob }, 'documentId'>;
 
   constructor(name = 'MemoMindDB') {
     super(name);
@@ -135,7 +136,7 @@ export class MemoMindDatabase extends Dexie {
       settings: 'key',
     });
 
-    this.version(2).stores({
+    this.version(3).stores({
       notes: 'id, userId, updatedAt, syncStatus',
       tasks: 'id, userId, noteId, status, updatedAt, syncStatus',
       syncQueue: '++seq, &key, userId, enqueuedAt',
@@ -146,6 +147,7 @@ export class MemoMindDatabase extends Dexie {
       courses: 'id, userId, updatedAt, lastOpenedAt, syncStatus',
       documents: 'id, userId, courseId, updatedAt, lastOpenedAt, syncStatus',
       documentChunks: 'id, userId, courseId, documentId, pageNumber',
+      documentFiles: 'id, userId, documentId',
       summaries: 'id, userId, courseId, documentId, updatedAt, syncStatus',
       quizzes: 'id, userId, courseId, updatedAt, syncStatus',
       quizAttempts: 'id, userId, quizId, courseId, completedAt, syncStatus',
@@ -155,10 +157,6 @@ export class MemoMindDatabase extends Dexie {
       studySessions: 'id, userId, planId, courseId, scheduledDate, status, syncStatus',
       chatConversations: 'id, userId, courseId, updatedAt',
       chatMessages: 'id, userId, conversationId, createdAt',
-    });
-
-    this.version(3).stores({
-      documentBlobs: 'documentId, userId',
     });
   }
 }

@@ -3,7 +3,12 @@ import { firebaseApp } from '../firebase/app';
 import type { SyncEntity } from '../database/db';
 import { PULL_PAGE_SIZE, type CommitResult, type HistoryPayload, type RemoteDoc, type RemoteFields, type RemoteStore } from './syncService';
 
-const COLLECTION: Record<SyncEntity, string> = { note: 'notes', task: 'tasks' };
+const COLLECTION: Record<SyncEntity, string> = {
+  note: 'notes',
+  task: 'tasks',
+  course: 'courses',
+  document: 'documents',
+};
 
 /**
  * Firestore layout: users/{uid}/notes/{id}, users/{uid}/tasks/{id}, users/{uid}/ai_history/{id}.

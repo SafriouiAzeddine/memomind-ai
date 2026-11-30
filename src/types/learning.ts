@@ -20,6 +20,17 @@ export interface Course {
 export type DocumentFormat = 'pdf' | 'txt' | 'md';
 export type DocumentProcessingStatus = 'queued' | 'extracting' | 'ready' | 'error';
 
+export interface DocumentPageText {
+  pageNumber: number;
+  text: string;
+}
+
+export interface DocumentChapter {
+  title: string;
+  pageStart: number;
+  pageEnd?: number;
+}
+
 export interface CourseDocument {
   id: string;
   userId: string;
@@ -31,7 +42,9 @@ export interface CourseDocument {
   pageCount: number;
   charCount: number;
   extractedText: string;
-  chapters: { title: string; pageStart: number; pageEnd?: number }[];
+  pages?: DocumentPageText[];
+  hasBinaryFile?: boolean;
+  chapters: DocumentChapter[];
   status: DocumentProcessingStatus;
   errorMessage?: string;
   createdAt: number;
@@ -41,6 +54,15 @@ export interface CourseDocument {
   baseVersion?: number;
   syncStatus: 'pending' | 'synced' | 'error';
   deletedAt?: number;
+}
+
+export interface DocumentFile {
+  id: string;
+  userId: string;
+  documentId: string;
+  mimeType: string;
+  data: ArrayBuffer;
+  createdAt: number;
 }
 
 export interface DocumentChunk {

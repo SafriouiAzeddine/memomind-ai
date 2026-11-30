@@ -182,7 +182,7 @@ export function buildDashboardViewModel(input: DashboardInput): DashboardViewMod
       lastActivityAt: c.lastOpenedAt || c.updatedAt,
       progress: c.progress,
       color: c.color,
-      to: `/courses/${c.id}`,
+      to: `/documents?course=${encodeURIComponent(c.id)}`,
     }));
 
   const courseTitleMap = new Map(courses.map((c) => [c.id, c.title]));
@@ -195,7 +195,7 @@ export function buildDashboardViewModel(input: DashboardInput): DashboardViewMod
       title: d.title || d.fileName,
       subtitle: `${courseTitleMap.get(d.courseId) ?? 'Course'} · ${d.format.toUpperCase()}${d.pageCount ? ` · ${d.pageCount} pages` : ''}`,
       updatedAt: d.lastOpenedAt || d.updatedAt,
-      to: `/documents/${d.id}`,
+      to: `/documents?doc=${encodeURIComponent(d.id)}`,
     })),
     ...notes.map((n) => ({
       id: n.id,

@@ -1,13 +1,15 @@
 import { useMemo, useState } from 'react';
+import type { FormEvent } from 'react';
 import {
-  ArrowRight,
   BookOpen,
   FileText,
+  FolderOpen,
   LayoutGrid,
   List,
   Pencil,
   Plus,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Badge } from '../../components/ui/Badge';
@@ -24,26 +26,24 @@ import { SearchInput } from '../../components/ui/SearchInput';
 import { CardSkeleton } from '../../components/ui/Skeleton';
 import { useToast } from '../../components/ui/toastContext';
 import { useCourses, useDocuments } from '../../hooks/useCourses';
-import { createCourse, deleteCourse, updateCourse } from '../../services/database/courseRepository';
-import type { ExtractionProgress } from '../../services/learning/documentExtractor';
-import { importDocumentToCourse } from '../../services/learning/documentService';
+import { createCourseForUser, importDocumentToCourse, removeCourse, saveCourse } from '../../services/learning/courseService';
 import type { Course, CourseColor } from '../../types/learning';
 import { useAuth } from '../auth/authContext';
+import { ImportDocumentsModal } from './ImportDocumentsModal';
 
-const COLOR_OPTIONS: { id: CourseColor; label: string; dot: string; badge: string }[] = [
-  { id: 'indigo', label: 'Indigo', dot: 'bg-indigo-500', badge: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300' },
-  { id: 'violet', label: 'Violet', dot: 'bg-violet-500', badge: 'bg-violet-50 text-violet-600 dark:bg-violet-950/60 dark:text-violet-300' },
-  { id: 'teal', label: 'Teal', dot: 'bg-teal-500', badge: 'bg-teal-50 text-teal-600 dark:bg-teal-950/60 dark:text-teal-300' },
-  { id: 'emerald', label: 'Emerald', dot: 'bg-emerald-500', badge: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-300' },
-  { id: 'amber', label: 'Amber', dot: 'bg-amber-500', badge: 'bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-300' },
-  { id: 'rose', label: 'Rose', dot: 'bg-rose-500', badge: 'bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-300' },
+const COLOR_OPTIONS: { id: CourseColor; label: string; badge: string }[] = [
+  { id: 'indigo', label: 'Indigo', badge: 'bg-indigo-50 text-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300' },
+  { id: 'violet', label: 'Violet', badge: 'bg-violet-50 text-violet-600 dark:bg-violet-950/70 dark:text-violet-300' },
+  { id: 'teal', label: 'Teal', badge: 'bg-teal-50 text-teal-600 dark:bg-teal-950/70 dark:text-teal-300' },
+  { id: 'emerald', label: 'Emerald', badge: 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-300' },
+  { id: 'amber', label: 'Amber', badge: 'bg-amber-50 text-amber-600 dark:bg-amber-950/70 dark:text-amber-300' },
+  { id: 'rose', label: 'Rose', badge: 'bg-rose-50 text-rose-600 dark:bg-rose-950/70 dark:text-rose-300' },
 ];
 
-const colorClass = (c: CourseColor) => COLOR_OPTIONS.find((o) => o.id === c)?.badge ?? COLOR_OPTIONS[0].badge;
+const colorBadgeMap = Object.fromEntries(COLOR_OPTIONS.map((c) => [c.id, c.badge])) as Record<CourseColor, string>;
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
-type SortBy = 'recent' | 'name' | 'progress' | 'docs';
-type ProgressFilter = 'all' | 'active' | 'completed' | 'not-started';
+type SortKey = 'recent' | 'title' | 'progress' | 'docs';
 
 export default function CoursesPage() {
   const { user } = useAuth();
@@ -53,63 +53,55 @@ export default function CoursesPage() {
   const { documents } = useDocuments();
 
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
-  const [query, setQuery] = useState('');
+  const [search, setSearch] = useState('');
   const [subjectFilter, setSubjectFilter] = useState('all');
-  const [progressFilter, setProgressFilter] = useState<ProgressFilter>('all');
-  const [sortBy, setSortBy] = useState<SortBy>('recent');
+  const [sortBy, setSortBy] = useState<SortKey>('recent');
 
-  // Create / Edit Modal
-  const [modalOpen, setModalOpen] = useState(false);
+  // Create / Edit Course Modal
+  const [formOpen, setFormOpen] = useState(false);
   const [editingCourse, setEditingCourse] = useState<Course | null>(null);
   const [title, setTitle] = useState('');
   const [subject, setSubject] = useState('');
   const [description, setDescription] = useState('');
   const [color, setColor] = useState<CourseColor>('indigo');
-  const [queuedFiles, setQueuedFiles] = useState<File[]>([]);
+  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
   const [saving, setSaving] = useState(false);
-  const [importProgress, setImportProgress] = useState<{ fileName: string; detail: ExtractionProgress } | null>(null);
+  const [importProgress, setImportProgress] = useState<{ label: string; pct: number } | null>(null);
   const [formError, setFormError] = useState('');
 
-  const [toDelete, setToDelete] = useState<Course | null>(null);
+  // Import into existing course & delete confirmation
+  const [importTarget, setImportTarget] = useState<Course | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Course | null>(null);
 
   const docCountByCourse = useMemo(() => {
     const map = new Map<string, number>();
-    for (const d of documents) {
-      map.set(d.courseId, (map.get(d.courseId) ?? 0) + 1);
-    }
+    for (const d of documents) map.set(d.courseId, (map.get(d.courseId) ?? 0) + 1);
     return map;
   }, [documents]);
 
   const subjects = useMemo(
-    () => [...new Set(courses.map((c) => c.subject?.trim()).filter((s): s is string => Boolean(s)))].sort(),
+    () => [...new Set(courses.map((c) => (c.subject ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
     [courses],
   );
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
+  const visibleCourses = useMemo(() => {
+    const q = search.trim().toLowerCase();
     return courses
-      .filter((c) => {
-        if (!q) return true;
-        return (
+      .filter((c) => subjectFilter === 'all' || (c.subject ?? '').trim() === subjectFilter)
+      .filter(
+        (c) =>
+          !q ||
           c.title.toLowerCase().includes(q) ||
           c.description.toLowerCase().includes(q) ||
-          (c.subject ?? '').toLowerCase().includes(q)
-        );
-      })
-      .filter((c) => subjectFilter === 'all' || c.subject === subjectFilter)
-      .filter((c) => {
-        if (progressFilter === 'completed') return c.progress >= 100;
-        if (progressFilter === 'active') return c.progress > 0 && c.progress < 100;
-        if (progressFilter === 'not-started') return c.progress === 0;
-        return true;
-      })
+          (c.subject ?? '').toLowerCase().includes(q),
+      )
       .sort((a, b) => {
-        if (sortBy === 'name') return a.title.localeCompare(b.title);
+        if (sortBy === 'title') return a.title.localeCompare(b.title);
         if (sortBy === 'progress') return b.progress - a.progress;
         if (sortBy === 'docs') return (docCountByCourse.get(b.id) ?? 0) - (docCountByCourse.get(a.id) ?? 0);
         return (b.lastOpenedAt || b.updatedAt) - (a.lastOpenedAt || a.updatedAt);
       });
-  }, [courses, query, subjectFilter, progressFilter, sortBy, docCountByCourse]);
+  }, [courses, search, subjectFilter, sortBy, docCountByCourse]);
 
   const openCreateModal = () => {
     setEditingCourse(null);
@@ -117,10 +109,10 @@ export default function CoursesPage() {
     setSubject('');
     setDescription('');
     setColor('indigo');
-    setQueuedFiles([]);
+    setPendingFiles([]);
     setFormError('');
     setImportProgress(null);
-    setModalOpen(true);
+    setFormOpen(true);
   };
 
   const openEditModal = (course: Course) => {
@@ -129,41 +121,38 @@ export default function CoursesPage() {
     setSubject(course.subject ?? '');
     setDescription(course.description);
     setColor(course.color);
-    setQueuedFiles([]);
+    setPendingFiles([]);
     setFormError('');
     setImportProgress(null);
-    setModalOpen(true);
+    setFormOpen(true);
   };
 
-  const handleSaveCourse = async () => {
+  const handleSaveCourse = async (e: FormEvent) => {
+    e.preventDefault();
     if (!user) return;
-    if (!title.trim()) {
-      setFormError('Enter a course name.');
-      return;
-    }
     setFormError('');
     setSaving(true);
     try {
-      let targetId: string;
       if (editingCourse) {
-        await updateCourse(editingCourse.id, { title, subject, description, color });
-        targetId = editingCourse.id;
-        toast.success('Course updated', title.trim());
+        await saveCourse(editingCourse.id, { title, subject, description, color });
+        toast.success('Course updated', `"${title.trim()}" has been saved.`);
       } else {
-        const created = await createCourse(user.uid, { title, subject, description, color });
-        targetId = created.id;
-        toast.success('Course created', created.title);
-      }
-
-      for (const file of queuedFiles) {
-        const res = await importDocumentToCourse(user.uid, targetId, file, (detail) =>
-          setImportProgress({ fileName: file.name, detail }),
+        const created = await createCourseForUser(user.uid, { title, subject, description, color });
+        let importedCount = 0;
+        for (let i = 0; i < pendingFiles.length; i++) {
+          const f = pendingFiles[i];
+          setImportProgress({ label: `Importing ${f.name} (${i + 1}/${pendingFiles.length})…`, pct: 10 });
+          await importDocumentToCourse(user.uid, created.id, f, (pct, stage) => {
+            setImportProgress({ label: `${f.name}: ${stage}`, pct });
+          });
+          importedCount++;
+        }
+        toast.success(
+          'Course created',
+          importedCount > 0 ? `Imported ${importedCount} ${importedCount === 1 ? 'document' : 'documents'}.` : 'Ready for your study materials.',
         );
-        if (res.warning) toast.warning(file.name, res.warning);
       }
-
-      setModalOpen(false);
-      if (!editingCourse) navigate(`/courses/${targetId}`);
+      setFormOpen(false);
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Could not save course.');
     } finally {
@@ -184,13 +173,11 @@ export default function CoursesPage() {
 
   return (
     <div className="space-y-6">
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-slate-50">My Courses</h1>
           <p className="mt-0.5 text-sm text-slate-500 dark:text-slate-400">
-            {courses.length} {courses.length === 1 ? 'course' : 'courses'} · {documents.length}{' '}
-            {documents.length === 1 ? 'document' : 'documents'} imported locally
+            Organize academic subjects, upload PDFs and notes, and track mastery across your curriculum.
           </p>
         </div>
         <Button variant="primary" icon={<Plus size={15} />} onClick={openCreateModal}>
@@ -198,49 +185,34 @@ export default function CoursesPage() {
         </Button>
       </div>
 
-      {/* Filters & View Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-1 flex-wrap items-center gap-2">
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            placeholder="Search courses…"
-            aria-label="Search courses"
-            className="w-full sm:w-64"
-          />
+      {/* Controls Bar */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <SearchInput
+          value={search}
+          onChange={setSearch}
+          placeholder="Search courses by name or subject…"
+          className="min-w-56 flex-1 sm:max-w-xs"
+        />
 
-          {subjects.length > 0 && (
-            <Select aria-label="Filter by subject" value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className="w-auto">
-              <option value="all">All subjects</option>
-              {subjects.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </Select>
-          )}
-
-          <Select
-            aria-label="Filter by progress"
-            value={progressFilter}
-            onChange={(e) => setProgressFilter(e.target.value as ProgressFilter)}
-            className="w-auto"
-          >
-            <option value="all">All progress</option>
-            <option value="not-started">Not started</option>
-            <option value="active">In progress</option>
-            <option value="completed">Completed</option>
+        {subjects.length > 0 && (
+          <Select aria-label="Filter by subject" value={subjectFilter} onChange={(e) => setSubjectFilter(e.target.value)} className="w-auto">
+            <option value="all">All subjects</option>
+            {subjects.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
           </Select>
+        )}
 
-          <Select aria-label="Sort courses" value={sortBy} onChange={(e) => setSortBy(e.target.value as SortBy)} className="w-auto">
-            <option value="recent">Sort: Recent</option>
-            <option value="name">Sort: Name</option>
-            <option value="progress">Sort: Progress</option>
-            <option value="docs">Sort: Documents</option>
-          </Select>
-        </div>
+        <Select aria-label="Sort courses" value={sortBy} onChange={(e) => setSortBy(e.target.value as SortKey)} className="w-auto">
+          <option value="recent">Sort: Recent activity</option>
+          <option value="title">Sort: Name (A–Z)</option>
+          <option value="progress">Sort: Progress</option>
+          <option value="docs">Sort: Documents</option>
+        </Select>
 
-        <div className="inline-flex rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5">
+        <div className="ml-auto inline-flex rounded-lg border border-[var(--border-default)] bg-[var(--bg-surface)] p-0.5">
           <IconButton
             size="sm"
             label="Grid view"
@@ -258,13 +230,13 @@ export default function CoursesPage() {
         </div>
       </div>
 
-      {/* Course Grid / List / Empty */}
-      {filtered.length === 0 ? (
+      {/* Empty or List */}
+      {visibleCourses.length === 0 ? (
         courses.length === 0 ? (
           <EmptyState
-            icon={<BookOpen size={24} />}
+            icon={<BookOpen size={22} />}
             title="Create your first course"
-            description="Organize lecture PDFs, Markdown notes, and text handouts by course to generate grounded summaries, quizzes, flashcards, and RAG Q&A."
+            description="Group your lecture PDFs, Markdown summaries, and study sessions by course. Everything saves offline-first."
             action={
               <Button variant="primary" icon={<Plus size={15} />} onClick={openCreateModal}>
                 Create &amp; import course
@@ -274,14 +246,13 @@ export default function CoursesPage() {
         ) : (
           <EmptyState
             icon={<BookOpen size={22} />}
-            title="No courses match these filters"
-            description="Try clearing your search or progress filter."
+            title="No courses match your search"
+            description="Adjust your search query or subject filter."
             action={
               <Button
                 onClick={() => {
-                  setQuery('');
+                  setSearch('');
                   setSubjectFilter('all');
-                  setProgressFilter('all');
                 }}
               >
                 Reset filters
@@ -291,51 +262,49 @@ export default function CoursesPage() {
         )
       ) : viewMode === 'grid' ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((course) => {
+          {visibleCourses.map((course) => {
             const docCount = docCountByCourse.get(course.id) ?? 0;
             return (
               <Card key={course.id} interactive padding="md" className="flex flex-col justify-between gap-4">
                 <div>
                   <div className="flex items-start justify-between gap-2">
-                    <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${colorClass(course.color)}`}>
+                    <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${colorBadgeMap[course.color]}`}>
                       <BookOpen size={18} aria-hidden="true" />
                     </span>
                     <div className="flex items-center gap-1">
+                      <IconButton size="sm" label={`Import documents into ${course.title}`} icon={<Upload size={14} />} onClick={() => setImportTarget(course)} />
                       <IconButton size="sm" label={`Edit ${course.title}`} icon={<Pencil size={14} />} onClick={() => openEditModal(course)} />
-                      <IconButton size="sm" variant="danger" label={`Delete ${course.title}`} icon={<Trash2 size={14} />} onClick={() => setToDelete(course)} />
+                      <IconButton size="sm" variant="danger" label={`Delete ${course.title}`} icon={<Trash2 size={14} />} onClick={() => setDeleteTarget(course)} />
                     </div>
                   </div>
 
-                  <div className="mt-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="truncate text-base font-semibold text-slate-900 dark:text-slate-100">
-                        <button
-                          type="button"
-                          onClick={() => navigate(`/courses/${course.id}`)}
-                          className="text-left hover:text-indigo-600 dark:hover:text-indigo-400"
-                        >
-                          {course.title}
-                        </button>
-                      </h2>
-                      {course.subject && <Badge tone="neutral">{course.subject}</Badge>}
-                    </div>
-                    <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                      {course.description || 'No description added yet.'}
-                    </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    <h2 className="truncate text-base font-semibold text-slate-900 dark:text-slate-100">{course.title}</h2>
+                    {course.subject && <Badge tone="neutral">{course.subject}</Badge>}
                   </div>
+                  <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                    {course.description || 'No description added yet.'}
+                  </p>
                 </div>
 
                 <div className="space-y-3">
                   <ProgressBar
                     value={course.progress}
-                    label={`${docCount} ${docCount === 1 ? 'document' : 'documents'}`}
+                    label={`${docCount} ${docCount === 1 ? 'document' : 'documents'} · Updated ${dateFormat.format(course.lastOpenedAt || course.updatedAt)}`}
                     showValue
                     size="sm"
                   />
-                  <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-3 text-xs text-slate-500 dark:text-slate-400">
-                    <span>Updated {dateFormat.format(course.updatedAt)}</span>
-                    <Button size="xs" variant="outline" iconRight={<ArrowRight size={13} />} onClick={() => navigate(`/courses/${course.id}`)}>
-                      Open
+                  <div className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+                    <Button size="xs" variant="secondary" icon={<Upload size={13} />} onClick={() => setImportTarget(course)}>
+                      Import files
+                    </Button>
+                    <Button
+                      size="xs"
+                      variant="primary"
+                      icon={<FolderOpen size={13} />}
+                      onClick={() => navigate(`/documents?course=${encodeURIComponent(course.id)}`)}
+                    >
+                      Open documents
                     </Button>
                   </div>
                 </div>
@@ -344,106 +313,107 @@ export default function CoursesPage() {
           })}
         </div>
       ) : (
-        <Card padding="none" className="overflow-hidden">
-          <ul className="divide-y divide-[var(--border-subtle)]">
-            {filtered.map((course) => {
-              const docCount = docCountByCourse.get(course.id) ?? 0;
-              return (
-                <li key={course.id} className="flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 transition-colors hover:bg-[var(--bg-subtle)]">
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
-                    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${colorClass(course.color)}`}>
-                      <BookOpen size={16} />
-                    </span>
-                    <div className="min-w-0">
-                      <button
-                        type="button"
-                        onClick={() => navigate(`/courses/${course.id}`)}
-                        className="truncate text-left text-sm font-semibold text-slate-900 hover:text-indigo-600 dark:text-slate-100 dark:hover:text-indigo-400"
-                      >
-                        {course.title}
-                      </button>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                        {course.subject && <span>{course.subject} ·</span>}
-                        <span className="inline-flex items-center gap-1">
-                          <FileText size={12} />
-                          {docCount} {docCount === 1 ? 'doc' : 'docs'}
-                        </span>
-                        <span>· {course.progress}% progress</span>
-                      </div>
+        <div className="space-y-2.5">
+          {visibleCourses.map((course) => {
+            const docCount = docCountByCourse.get(course.id) ?? 0;
+            return (
+              <Card key={course.id} interactive padding="sm" className="flex flex-wrap items-center justify-between gap-4">
+                <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                  <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${colorBadgeMap[course.color]}`}>
+                    <BookOpen size={18} aria-hidden="true" />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">{course.title}</h2>
+                      {course.subject && <Badge tone="neutral">{course.subject}</Badge>}
                     </div>
+                    <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                      <span className="inline-flex items-center gap-1">
+                        <FileText size={11} /> {docCount} {docCount === 1 ? 'document' : 'documents'}
+                      </span>
+                      {' · '}Progress {course.progress}%{' · '}Active {dateFormat.format(course.lastOpenedAt || course.updatedAt)}
+                    </p>
                   </div>
-                  <div className="flex items-center gap-1.5">
-                    <Button size="xs" variant="secondary" onClick={() => navigate(`/courses/${course.id}`)}>
-                      Open
-                    </Button>
-                    <IconButton size="sm" label={`Edit ${course.title}`} icon={<Pencil size={14} />} onClick={() => openEditModal(course)} />
-                    <IconButton size="sm" variant="danger" label={`Delete ${course.title}`} icon={<Trash2 size={14} />} onClick={() => setToDelete(course)} />
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button size="xs" variant="secondary" icon={<Upload size={13} />} onClick={() => setImportTarget(course)}>
+                    Import
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="primary"
+                    icon={<FolderOpen size={13} />}
+                    onClick={() => navigate(`/documents?course=${encodeURIComponent(course.id)}`)}
+                  >
+                    Documents
+                  </Button>
+                  <IconButton size="sm" label={`Edit ${course.title}`} icon={<Pencil size={14} />} onClick={() => openEditModal(course)} />
+                  <IconButton size="sm" variant="danger" label={`Delete ${course.title}`} icon={<Trash2 size={14} />} onClick={() => setDeleteTarget(course)} />
+                </div>
+              </Card>
+            );
+          })}
+        </div>
       )}
 
       {/* Create / Edit Course Modal */}
       <Modal
-        open={modalOpen}
+        open={formOpen}
+        title={editingCourse ? 'Edit course' : 'Create a new course'}
+        description={editingCourse ? 'Update your course details.' : 'Create a course workspace and optionally import lecture files right away.'}
         size="lg"
-        title={editingCourse ? 'Edit course' : 'Create & import course'}
-        description={editingCourse ? 'Update your course details.' : 'Create a course workspace and optionally import PDF, TXT, or Markdown files right away.'}
-        onClose={() => !saving && setModalOpen(false)}
+        onClose={() => !saving && setFormOpen(false)}
         footer={
           <>
-            <Button variant="secondary" disabled={saving} onClick={() => setModalOpen(false)}>
+            <Button variant="secondary" disabled={saving} onClick={() => setFormOpen(false)}>
               Cancel
             </Button>
-            <Button variant="primary" loading={saving} onClick={() => void handleSaveCourse()}>
-              {editingCourse ? 'Save changes' : queuedFiles.length > 0 ? 'Create & import files' : 'Create course'}
+            <Button type="submit" form="course-form" variant="primary" loading={saving}>
+              {editingCourse ? 'Save changes' : 'Create course'}
             </Button>
           </>
         }
       >
-        <div className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2">
+        <form id="course-form" onSubmit={(e) => void handleSaveCourse(e)} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">
             <Input
-              label="Course name"
-              placeholder="e.g. Organic Chemistry II"
+              label="Course title"
+              required
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              autoFocus
+              placeholder="e.g. Machine Learning CS-401"
             />
             <Input
               label="Subject / Code (optional)"
-              placeholder="e.g. CHEM 202"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
+              placeholder="e.g. Computer Science"
             />
           </div>
 
           <Textarea
             label="Description (optional)"
             rows={2}
-            placeholder="Syllabus, exam scope, or key topics…"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
+            placeholder="Syllabus overview, professor, or exam goals…"
           />
 
           <div>
-            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">Course color</span>
+            <span className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">Color identity</span>
             <div className="flex flex-wrap gap-2">
               {COLOR_OPTIONS.map((opt) => (
                 <button
                   key={opt.id}
                   type="button"
                   onClick={() => setColor(opt.id)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                  className={`rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
                     color === opt.id
-                      ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:border-indigo-400 dark:bg-indigo-950/60 dark:text-indigo-300'
-                      : 'border-[var(--border-default)] text-slate-600 hover:bg-[var(--bg-subtle)] dark:text-slate-300'
+                      ? 'border-indigo-500 ring-2 ring-indigo-500/20 ' + opt.badge
+                      : 'border-[var(--border-default)] bg-[var(--bg-surface)] text-slate-600 dark:text-slate-300'
                   }`}
                 >
-                  <span className={`h-2.5 w-2.5 rounded-full ${opt.dot}`} />
                   {opt.label}
                 </button>
               ))}
@@ -458,19 +428,19 @@ export default function CoursesPage() {
               <FileUploadArea
                 multiple
                 disabled={saving}
-                title="Drop PDF, TXT, or Markdown files"
-                onFilesSelected={(files) => setQueuedFiles((prev) => [...prev, ...files])}
+                title="Attach PDF, TXT, or Markdown lectures"
+                subtitle="Files are extracted locally and organized inside this course"
+                onFilesSelected={(files) => setPendingFiles((prev) => [...prev, ...files])}
               />
-              {queuedFiles.length > 0 && (
+              {pendingFiles.length > 0 && (
                 <ul className="space-y-1 text-xs text-slate-600 dark:text-slate-300">
-                  {queuedFiles.map((f, idx) => (
+                  {pendingFiles.map((f, idx) => (
                     <li key={`${f.name}-${idx}`} className="flex items-center justify-between rounded-lg bg-[var(--bg-subtle)] px-3 py-1.5">
-                      <span className="truncate">{f.name} ({Math.round(f.size / 1024)} KB)</span>
+                      <span className="truncate">{f.name}</span>
                       <button
                         type="button"
-                        disabled={saving}
-                        onClick={() => setQueuedFiles((prev) => prev.filter((_, i) => i !== idx))}
-                        className="text-red-500 hover:underline"
+                        onClick={() => setPendingFiles((prev) => prev.filter((_, i) => i !== idx))}
+                        className="ml-2 text-slate-400 hover:text-red-600"
                       >
                         Remove
                       </button>
@@ -482,29 +452,38 @@ export default function CoursesPage() {
           )}
 
           {importProgress && (
-            <ProgressBar
-              value={importProgress.detail.percent}
-              label={`Processing ${importProgress.fileName} (page ${importProgress.detail.page}/${importProgress.detail.totalPages})`}
-              showValue
-              size="sm"
-            />
+            <ProgressBar value={importProgress.pct} label={importProgress.label} showValue size="sm" />
           )}
 
-          {formError && <p className="text-xs font-medium text-red-600 dark:text-red-400">{formError}</p>}
-        </div>
+          {formError && (
+            <p role="alert" className="text-xs font-medium text-red-600 dark:text-red-400">
+              {formError}
+            </p>
+          )}
+        </form>
       </Modal>
 
+      {importTarget && (
+        <ImportDocumentsModal
+          open={true}
+          courseId={importTarget.id}
+          courseTitle={importTarget.title}
+          onClose={() => setImportTarget(null)}
+        />
+      )}
+
       <ConfirmDialog
-        open={toDelete !== null}
+        open={deleteTarget !== null}
         title="Delete this course?"
-        description={`“${toDelete?.title ?? ''}” and its imported documents will be removed from this device.`}
+        description={`"${deleteTarget?.title ?? ''}" and all its imported documents will be removed.`}
         confirmLabel="Delete course"
-        onClose={() => setToDelete(null)}
+        onClose={() => setDeleteTarget(null)}
         onConfirm={async () => {
-          if (!toDelete) return;
-          await deleteCourse(toDelete.id);
-          toast.info('Course deleted', toDelete.title);
-          setToDelete(null);
+          if (deleteTarget) {
+            await removeCourse(deleteTarget.id);
+            toast.info('Course removed', `"${deleteTarget.title}" has been deleted.`);
+          }
+          setDeleteTarget(null);
         }}
       />
     </div>

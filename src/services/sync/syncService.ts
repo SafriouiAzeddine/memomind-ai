@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { LocalNote, LocalTask, MemoMindDatabase, NoteVersion, SyncEntity, SyncQueueEntry, SyncStatus } from '../database/db';
+import type { Course, CourseDocument } from '../../types/learning';
 import { MAX_VERSIONS_PER_NOTE, resolveConflict } from './conflictResolver';
 import { listPending, markFailed, removeEntry } from './syncQueue';
 
@@ -79,6 +80,43 @@ const taskSchema = z.object({
   dueDate: z.string().nullable().default(null),
   createdAt: z.number().default(0),
   updatedAt: z.number().default(0),
+  deletedAt: z.number().nullable().default(null),
+});
+
+const courseSchema = z.object({
+  title: z.string().default(''),
+  description: z.string().default(''),
+  subject: z.string().optional(),
+  color: z.enum(['indigo', 'violet', 'teal', 'emerald', 'amber', 'rose']).default('indigo'),
+  progress: z.number().default(0),
+  createdAt: z.number().default(0),
+  updatedAt: z.number().default(0),
+  lastOpenedAt: z.number().default(0),
+  deletedAt: z.number().nullable().default(null),
+});
+
+const documentSchema = z.object({
+  courseId: z.string().default(''),
+  title: z.string().default(''),
+  fileName: z.string().default(''),
+  format: z.enum(['pdf', 'txt', 'md']).default('txt'),
+  fileSize: z.number().default(0),
+  pageCount: z.number().default(1),
+  charCount: z.number().default(0),
+  textPreview: z.string().default(''),
+  chapters: z
+    .array(
+      z.object({
+        title: z.string(),
+        pageStart: z.number(),
+        pageEnd: z.number().optional(),
+      }),
+    )
+    .default([]),
+  status: z.enum(['queued', 'extracting', 'ready', 'error']).default('ready'),
+  createdAt: z.number().default(0),
+  updatedAt: z.number().default(0),
+  lastOpenedAt: z.number().default(0),
   deletedAt: z.number().nullable().default(null),
 });
 
@@ -198,6 +236,64 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
     },
   };
 
+  const courseAdapter: Adapter<Course> = {
+    entity: 'course',
+    table: database.courses as unknown as SyncTable<Course>,
+    toRemote: (c) => ({
+      title: c.title,
+      description: c.description,
+      subject: c.subject ?? '',
+      color: c.color,
+      progress: c.progress,
+      createdAt: c.createdAt,
+      updatedAt: c.updatedAt,
+      lastOpenedAt: c.lastOpenedAt,
+      deletedAt: c.deletedAt ?? null,
+    }),
+    fromRemote: (uid, doc) => {
+      const p = courseSchema.safeParse(doc.data);
+      if (!p.success) return null;
+      const { deletedAt, ...rest } = p.data;
+      return { id: doc.id, userId: uid, ...rest, version: doc.version, baseVersion: doc.version, syncStatus: 'synced', ...(deletedAt !== null ? { deletedAt } : {}) };
+    },
+  };
+
+  const documentAdapter: Adapter<CourseDocument> = {
+    entity: 'document',
+    table: database.documents as unknown as SyncTable<CourseDocument>,
+    toRemote: (d) => ({
+      courseId: d.courseId,
+      title: d.title,
+      fileName: d.fileName,
+      format: d.format,
+      fileSize: d.fileSize,
+      pageCount: d.pageCount,
+      charCount: d.charCount,
+      textPreview: d.extractedText.slice(0, 15_000),
+      chapters: d.chapters.slice(0, 100),
+      status: d.status,
+      createdAt: d.createdAt,
+      updatedAt: d.updatedAt,
+      lastOpenedAt: d.lastOpenedAt,
+      deletedAt: d.deletedAt ?? null,
+    }),
+    fromRemote: (uid, doc) => {
+      const p = documentSchema.safeParse(doc.data);
+      if (!p.success) return null;
+      const { deletedAt, textPreview, ...rest } = p.data;
+      return {
+        id: doc.id,
+        userId: uid,
+        ...rest,
+        extractedText: textPreview,
+        version: doc.version,
+        baseVersion: doc.version,
+        syncStatus: 'synced',
+        ...(deletedAt !== null ? { deletedAt } : {}),
+      };
+    },
+  };
+
   async function archive(snap: VersionSnapshot, reason: NoteVersion['reason']): Promise<void> {
     await database.noteVersions.add({
       id: newId(),
@@ -258,7 +354,10 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
     }
 
     const newBase = adoptDoc ? adoptDoc.version : newVersion;
-    await database.transaction('rw', database.notes, database.tasks, database.syncQueue, async () => {
+    await database.transaction(
+      'rw',
+      [database.notes, database.tasks, database.courses, database.documents, database.syncQueue],
+      async () => {
       const cur = await a.table.get(row.id);
       if (!cur) {
         await removeEntry(database, entry);
@@ -285,7 +384,7 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
   /* ---------------------------------------------------------------- pull */
 
   async function applyRemote<T extends SyncRow>(a: Adapter<T>, doc: RemoteDoc): Promise<number> {
-    return database.transaction('rw', database.notes, database.tasks, async () => {
+    return database.transaction('rw', [database.notes, database.tasks, database.courses, database.documents], async () => {
       const local = await a.table.get(doc.id);
       if (!local) {
         if (doc.data.deletedAt !== null) return 0;
@@ -303,6 +402,15 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
       }
       const row = a.fromRemote(userId, doc);
       if (!row) return 0;
+      if (a.entity === 'document') {
+        const localDoc = local as unknown as CourseDocument;
+        const remoteDoc = row as unknown as CourseDocument;
+        if (localDoc.extractedText.length > remoteDoc.extractedText.length && localDoc.charCount === remoteDoc.charCount) {
+          remoteDoc.extractedText = localDoc.extractedText;
+          remoteDoc.pages = localDoc.pages;
+          remoteDoc.hasBinaryFile = localDoc.hasBinaryFile;
+        }
+      }
       await a.table.put(row);
       return 1;
     });
@@ -346,7 +454,15 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
 
     for (const entry of await listPending(database, userId)) {
       try {
-        const { conflicted } = await (entry.entity === 'note' ? pushOne(noteAdapter, entry) : pushOne(taskAdapter, entry));
+        const adapter =
+          entry.entity === 'note'
+            ? noteAdapter
+            : entry.entity === 'task'
+              ? taskAdapter
+              : entry.entity === 'course'
+                ? courseAdapter
+                : documentAdapter;
+        const { conflicted } = await pushOne(adapter as Adapter<SyncRow>, entry);
         result.pushed++;
         if (conflicted) result.conflicts++;
       } catch (e) {
@@ -359,8 +475,12 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
         await markFailed(database, entry, e);
         if (entry.entity === 'note') {
           await database.notes.where('id').equals(entry.entityId).modify({ syncStatus: 'error' });
-        } else {
+        } else if (entry.entity === 'task') {
           await database.tasks.where('id').equals(entry.entityId).modify({ syncStatus: 'error' });
+        } else if (entry.entity === 'course') {
+          await database.courses.where('id').equals(entry.entityId).modify({ syncStatus: 'error' });
+        } else {
+          await database.documents.where('id').equals(entry.entityId).modify({ syncStatus: 'error' });
         }
       }
     }
@@ -368,6 +488,8 @@ export function createSyncService(database: MemoMindDatabase, remote: RemoteStor
     try {
       result.pulled += await pullEntity(noteAdapter);
       result.pulled += await pullEntity(taskAdapter);
+      result.pulled += await pullEntity(courseAdapter);
+      result.pulled += await pullEntity(documentAdapter);
     } catch (e) {
       if (!isNetworkError(e)) {
         result.errors++;
